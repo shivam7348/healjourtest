@@ -5,8 +5,8 @@ import { MatchHint, PasswordInput } from "@/components/PasswordInput";
 import { api, type AuthState } from "./api";
 
 /** Sign-in for Healjour staff and lab users; on a fresh install, creates the first Healjour admin. */
-export function LoginPage({ state, area, onDone }: { state: AuthState; area: "admin" | "lab" | "super"; onDone: () => void }) {
-  const setup = state.setupNeeded && area === "admin";
+export function LoginPage({ state, area, onDone }: { state: AuthState; area: "admin" | "lab" | "super" | "any"; onDone: () => void }) {
+  const setup = state.setupNeeded && (area === "admin" || area === "any");
   const [f, setF] = useState({ name: "", email: "", password: "", confirm: "", setupKey: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -20,7 +20,8 @@ export function LoginPage({ state, area, onDone }: { state: AuthState; area: "ad
         if (f.password !== f.confirm) throw new Error("The two passwords do not match.");
         await api("/api/auth/setup", { body: { name: f.name, email: f.email, password: f.password, setupKey: f.setupKey || undefined } });
       } else {
-        await api("/api/auth/login", { body: { email: f.email, password: f.password, area } });
+        // "any": no area check on the server; the account decides what opens (admin app or Lab Portal).
+        await api("/api/auth/login", { body: { email: f.email, password: f.password, ...(area === "any" ? {} : { area }) } });
       }
       onDone();
     } catch (err) { setError(err instanceof Error ? err.message : "Could not sign in."); } finally { setBusy(false); }
@@ -28,11 +29,12 @@ export function LoginPage({ state, area, onDone }: { state: AuthState; area: "ad
 
   return <div className="auth-screen">
     <form className="auth-card" onSubmit={e => void submit(e)}>
-      <div className="auth-brand"><div className="auth-brand-logo"><img src="/healjour-logo.png" alt="Healjour" /></div><small>{area === "super" ? "Super Admin console" : area === "admin" ? "Integration Hub · Admin" : "Lab Portal"}</small></div>
-      <h1>{setup ? "Set up the first admin" : area === "super" ? "Super Admin sign in" : area === "admin" ? "Admin sign in" : "Lab sign in"}</h1>
+      <div className="auth-brand"><div className="auth-brand-logo"><img src="/healjour-logo.png" alt="Healjour" /></div><small>{area === "super" ? "Super Admin console" : area === "admin" ? "Integration Hub · Admin" : area === "any" ? "Integration Hub · Lab Portal" : "Lab Portal"}</small></div>
+      <h1>{setup ? "Set up the first admin" : area === "super" ? "Super Admin sign in" : area === "admin" ? "Admin sign in" : area === "any" ? "Sign in" : "Lab sign in"}</h1>
       <p className="auth-sub">{setup ? "No users exist yet. Create the Healjour admin account. You can add labs and their users after this."
         : area === "super" ? "Full control of Healjour: admins, roles and permissions, users, labs, sessions and the audit log. Only Super Admins can sign in here."
         : area === "admin" ? "For the Healjour team. Partner labs sign in on the Lab Portal page."
+        : area === "any" ? "Sign in with your email and password. Healjour admins open the admin dashboard; lab users see their lab's cases."
         : "Sign in with the email and password Healjour or your lab admin gave you. You will see your lab's cases."}</p>
       {setup && <label className="field"><span>Your name</span><input value={f.name} onChange={set("name")} autoComplete="name" required /></label>}
       <label className="field"><span>Email</span><input type="email" value={f.email} onChange={set("email")} autoComplete="username" required /></label>
@@ -41,7 +43,7 @@ export function LoginPage({ state, area, onDone }: { state: AuthState; area: "ad
       {setup && state.setupKeyRequired && <label className="field"><span>Setup key</span><input value={f.setupKey} onChange={set("setupKey")} /><small>The value of PORTAL_SETUP_KEY on the server.</small></label>}
       {error && <div className="access-message error"><X size={16} />{error}</div>}
       <Button type="submit" variant="default" disabled={busy}>{setup ? <><ShieldCheck size={15} /> Create admin and sign in</> : <><LogIn size={15} /> {busy ? "Signing in…" : "Sign in"}</>}</Button>
-      {!setup && <p className="auth-foot">{area === "super" ? <>Not a Super Admin? Admins sign in at <a href="/admin">/admin</a>.</> : area === "admin" ? <>Forgot your password? Ask another Healjour admin to reset it. · <a href="/">Lab Portal</a></> : "Forgot your password? Ask your lab admin or Healjour to reset it."}</p>}
+      {!setup && <p className="auth-foot">{area === "super" ? <>Not a Super Admin? Admins sign in at <a href="/admin">/admin</a>.</> : area === "admin" ? <>Forgot your password? Ask another Healjour admin to reset it. · <a href="/">Lab Portal</a></> : area === "any" ? "Forgot your password? Ask your admin or Healjour to reset it." : "Forgot your password? Ask your lab admin or Healjour to reset it."}</p>}
     </form>
   </div>;
 }

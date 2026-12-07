@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Copy, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { call, type Run } from "./parts";
 import { CreatedBy, type CreatorData } from "../lib/record-tags";
@@ -179,6 +179,14 @@ export function RolesTab({ run }: { run: Run }) {
     await load();
     return `Role "${draft.name}" saved. Admins with this role get the new access on their next page load.`;
   });
+  const resetFull = (role: Role) => {
+    if (!window.confirm(`Reset "${role.name}" to the built-in default (every page and every action)? Admins with this role get full access again.`)) return;
+    void run(async () => {
+      await call(`/api/super/roles/${role.id}`, "DELETE");
+      await load();
+      return `"${role.name}" reset to the built-in default.`;
+    });
+  };
   const remove = (role: Role) => {
     if (!window.confirm(`Delete the role "${role.name}"? This cannot be undone.`)) return;
     void run(async () => {
@@ -204,6 +212,7 @@ export function RolesTab({ run }: { run: Run }) {
       <div className="su-card-head">
         <div>
           <h2>{draft.id ? `Edit role: ${draft.name}` : "New role"}</h2>
+          {draft.id === "full-access" && <p className="su-warn">This is the built-in role. Every admin without another role uses it, so changes here change their access too. Use Reset in the list to go back to every page and action.</p>}
           <p>Choose the pages admins can open and the actions they can take in each module. Pages marked <span className="ws-badge">Platform</span> hold data shared by every tenant: admins limited to workspaces never get them, even if ticked here.</p>
         </div>
       </div>
@@ -272,7 +281,7 @@ export function RolesTab({ run }: { run: Run }) {
             <td><b>Super Admin</b><small>Full access and Super Admin console</small></td>
             <td><PageSummary sections={sections} pageIds={Object.keys(pages)} /></td>
             <td>—</td>
-            <td />
+            <td><small className="su-fixed" title="Super Admins always have every page, every action and this console. To limit someone, remove Super Admin and give them a role.">Fixed · always full</small></td>
           </tr>
           {roles.map(role => <tr key={role.id}>
             <td>
@@ -285,7 +294,8 @@ export function RolesTab({ run }: { run: Run }) {
             <td><PageSummary sections={sections} pageIds={role.effectivePages} /></td>
             <td>{role.admins ?? 0}</td>
             <td className="su-actions">
-              {!role.builtIn && <Button variant="outline" size="sm" onClick={() => openDraft(role)}>Edit</Button>}
+              <Button variant="outline" size="sm" onClick={() => openDraft(role)}><Pencil size={13} /> Edit</Button>
+              {role.builtIn && role.updatedAt && <Button variant="outline" size="sm" title="Back to every page and every action" onClick={() => resetFull(role)}><RotateCcw size={13} /> Reset</Button>}
               <button type="button" className="corp-icon" aria-label={`Copy ${role.name} as a new role`} onClick={() => openDraft(role, true)}><Copy size={13} /></button>
               {!role.builtIn && <button type="button" className="corp-icon danger" aria-label={`Delete ${role.name}`} onClick={() => remove(role)}><Trash2 size={13} /></button>}
             </td>

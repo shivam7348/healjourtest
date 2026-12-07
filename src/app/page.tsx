@@ -3,9 +3,10 @@
 import dynamic from "next/dynamic";
 
 // The app reads browser-only state (window, clipboard), so it renders in the browser only.
-// "/" is the Lab Portal: partner labs sign in here. Healjour admins use /admin.
+// "/" is the one sign-in for everyone: Healjour admins get the admin app, partner labs get the Lab Portal.
+// /admin (admins only) and /superadmin still work.
 const AuthGate = dynamic(() => import("../portal/AuthGate"), { ssr: false });
 
 export default function Home() {
-  return <AuthGate area="lab" />;
+  return <AuthGate area="any" />;
 }

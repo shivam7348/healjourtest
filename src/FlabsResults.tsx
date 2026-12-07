@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Download, RefreshCw, Search } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Download, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type Param = { name: string; value: string };
@@ -29,6 +29,9 @@ function toRows(list: Record_[]): Row[] {
   }));
 }
 
+/** The search matches the report's own fields (not just one of its values), so it need not open. */
+const matchesHead = (r: Record_, q: string) => [r.patientName, r.contact, r.id, r.integratorID, r.account].some(v => (v || "").toLowerCase().includes(q));
+
 const csvCell = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
 
 /**
@@ -56,6 +59,14 @@ export default function FlabsResults() {
   const rows = useMemo(() => toRows(records), [records]);
   const q = query.trim().toLowerCase();
   const shown = rows.filter(r => !q || [r.patient, r.contact, r.bill, r.integratorID, r.test, r.parameter, r.value, r.account].some(v => v.toLowerCase().includes(q)));
+  // One row per report (bill). A search that matches a parameter keeps its report and opens it on that test.
+  const reports = useMemo(() => {
+    const hit = new Set(shown.map(r => r.bill));
+    return records.filter(r => hit.has(r.id));
+  }, [records, shown]);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setOpen(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const allOpen = reports.length > 0 && reports.every(r => open.has(r.id));
 
   const backfill = async () => {
     setBusy(true); setNotice(""); setError("");
@@ -113,7 +124,8 @@ export default function FlabsResults() {
     <div className="fres-bar">
       <label className="fres-search"><Search size={14} /><input placeholder="Search patient, mobile, bill ID, test or parameter" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <div className="fres-actions">
-        <span className="fres-count">{records.length} report(s) · {shown.length} row(s)</span>
+        <span className="fres-count">{reports.length} of {records.length} report(s) · {shown.length} value(s)</span>
+        <Button variant="outline" size="sm" disabled={!reports.length} onClick={() => setOpen(allOpen ? new Set() : new Set(reports.map(r => r.id)))}>{allOpen ? "Collapse all" : "Expand all"}</Button>
         <Button variant="outline" size="sm" onClick={() => void backfill()} disabled={busy}><RefreshCw size={13} /> {busy ? "Saving…" : "Save older results"}</Button>
         <Button variant="default" size="sm" onClick={exportCsv} disabled={shown.length === 0}><Download size={13} /> Export CSV</Button>
         <Button variant="outline" size="sm" onClick={() => { setShowRanges(v => !v); if (!showRanges) void loadRanges(); }}>{showRanges ? "Hide ranges" : "Reference ranges"}</Button>
@@ -128,20 +140,39 @@ export default function FlabsResults() {
     </div>}
 
     <div className="fres-table-wrap">
-      <table className="fres-table">
-        <thead><tr><th>Received</th><th>Patient</th><th>Bill ID</th><th>Test</th><th>Parameter</th><th>Value</th><th>Lab report</th><th>Smart report</th></tr></thead>
+      <table className="fres-table fres-grouped">
+        <thead><tr><th /><th>Received</th><th>Patient</th><th>Bill ID</th><th>Tests</th><th>Values</th><th>Lab report</th><th>Smart report</th></tr></thead>
         <tbody>
-          {shown.length === 0 && <tr><td colSpan={8} className="fres-empty">No results yet. Results appear here when Flabs sends a completed bill, and are saved in the database.</td></tr>}
-          {shown.map((r, i) => <tr key={i}>
-            <td>{when(r.received)}</td>
-            <td><b>{r.patient}</b><small>{r.contact}</small></td>
-            <td><code>{r.bill}</code><small>{r.account}</small>{r.workspace && <span className="ws-tag">{r.workspace}</span>}</td>
-            <td>{r.test}<small>{r.testStatus}</small></td>
-            <td>{r.parameter}</td>
-            <td><b>{r.value}</b></td>
-            <td>{r.report ? <a href={r.report} target="_blank" rel="noopener noreferrer" className="log-link">Open</a> : <span className="muted">—</span>}</td>
-            <td><a href={`/api/flabs/results/${encodeURIComponent(r.bill)}/smart-report`} target="_blank" rel="noopener noreferrer" className="fres-smart">Open smart report</a></td>
-          </tr>)}
+          {reports.length === 0 && <tr><td colSpan={8} className="fres-empty">{records.length ? `No report matches "${query}".` : "No results yet. Results appear here when Flabs sends a completed bill, and are saved in the database."}</td></tr>}
+          {reports.map(r => {
+            const tests = r.tests ?? [];
+            const values = tests.reduce((n, t) => n + t.parameters.length, 0);
+            const isOpen = open.has(r.id) || Boolean(q && !matchesHead(r, q));
+            const ws = r.workspace ? `${r.workspace.tenantId} · ${r.workspace.name}` : "";
+            return <Fragment key={r.id}>
+              <tr className={`fres-report${isOpen ? " open" : ""}`} onClick={() => toggle(r.id)}>
+                <td className="fres-caret">{isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</td>
+                <td>{when(r.receivedAt)}</td>
+                <td><b>{r.patientName || "—"}</b><small>{r.contact}</small></td>
+                <td><code>{r.id}</code><small>{r.account}</small>{ws && <span className="ws-tag">{ws}</span>}</td>
+                <td><span className="fres-tests">{tests.map(t => <span key={t.testName} className="fres-test-chip" title={t.status}>{t.testName}</span>)}</span>{!tests.length && <span className="muted">—</span>}</td>
+                <td><span className="fres-count-pill">{values} value{values === 1 ? "" : "s"}</span><small>{tests.length} test{tests.length === 1 ? "" : "s"}</small></td>
+                <td onClick={e => e.stopPropagation()}>{r.reportUrl ? <a href={r.reportUrl} target="_blank" rel="noopener noreferrer" className="log-link">Open</a> : <span className="muted">—</span>}</td>
+                <td onClick={e => e.stopPropagation()}><a href={`/api/flabs/results/${encodeURIComponent(r.id)}/smart-report`} target="_blank" rel="noopener noreferrer" className="fres-smart">Open smart report</a></td>
+              </tr>
+              {isOpen && <tr className="fres-detail"><td /><td colSpan={7}>
+                {tests.length === 0 ? <p className="muted">No test values in this report yet.</p> : <div className="fres-detail-grid">
+                  {tests.map(t => <div key={t.testName} className="fres-detail-test">
+                    <div className="fres-detail-head"><b>{t.testName}</b><small>{t.status || ""} · {t.parameters.length} value{t.parameters.length === 1 ? "" : "s"}</small></div>
+                    {t.parameters.length ? <table><tbody>{t.parameters.map((p, i) => {
+                      const hit = q && (p.name.toLowerCase().includes(q) || (p.value || "").toLowerCase().includes(q));
+                      return <tr key={i} className={hit ? "hit" : ""}><td>{p.name}</td><td><b>{p.value || "—"}</b></td></tr>;
+                    })}</tbody></table> : <p className="muted">No values reported.</p>}
+                  </div>)}
+                </div>}
+              </td></tr>}
+            </Fragment>;
+          })}
         </tbody>
       </table>
     </div>

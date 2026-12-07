@@ -1,8 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/PasswordInput";
 import { useEffect, useState } from "react";
-import { CheckCircle2, KeyRound, Link2, Pencil, Plus, Receipt, RefreshCw, ShieldCheck, Star, Trash2, X, Building2 } from "lucide-react";
+import { CheckCircle2, KeyRound, Link2, Pencil, Plus, Receipt, RefreshCw, ShieldCheck, Star, Trash2, X, Building2, Hospital, Stethoscope } from "lucide-react";
 import FlabsCorporates from "./FlabsCorporates";
+import FlabsReferralsPanel from "./FlabsReferralsPanel";
 import FlabsMapping from "./FlabsMapping";
 import PreBookingForm from "./PreBookingForm";
 import { CreatedBy, WorkspaceTag, type CreatorData, type WorkspaceTagData } from "./lib/record-tags";
@@ -14,7 +15,7 @@ type Connection = {
   secretStorage: "encrypted" | "memory" | "env"; mappedTests: number;
   workspace?: WorkspaceTagData; creator?: CreatorData;
 };
-type Branch = { branchID: string; name: string };
+type Branch = { branchID: string; name: string; address?: string; serviceablePincodes?: string[] };
 type FlabsTest = { _id: string; name: string; code: string; cost: number };
 type SyncReport = {
   branchId: string; flabsTestCount: number;
@@ -44,7 +45,12 @@ const blankForm = (): FormState => ({
  * Manages several Flabs accounts: one per lab, one per corporate, one per referral.
  * Each account gets its own branch, pricing and sync. The secret is never shown back.
  */
-export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: boolean; onChanged: () => void }) {
+export default function FlabsConnect({ canPrebook, onChanged, addOnly = false, editId, onDone }: {
+  canPrebook: boolean; onChanged: () => void; addOnly?: boolean;
+  /** With addOnly: open this account's edit form instead of a new one. */
+  editId?: string;
+  onDone?: () => void;
+}) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [canPersist, setCanPersist] = useState(true);
   const [form, setForm] = useState<FormState | null>(null);
@@ -54,8 +60,14 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
   const [notice, setNotice] = useState("");
   const [reports, setReports] = useState<Record<string, SyncReport>>({});
   const [mappingFor, setMappingFor] = useState<string | null>(null);
+  const [mappingTab, setMappingTab] = useState<"test" | "package">("test");
+  const openMapping = (id: string, tab: "test" | "package") => {
+    if (mappingFor === id && mappingTab === tab) return setMappingFor(null);
+    setMappingTab(tab); setMappingFor(id);
+  };
   const [prebookFor, setPrebookFor] = useState<string | null>(null);
   const [corpFor, setCorpFor] = useState<string | null>(null);
+  const [refFor, setRefFor] = useState<{ id: string; kind: "hospital" | "doctor" } | null>(null);
   const [flabsTests, setFlabsTests] = useState<Record<string, { rows?: FlabsTest[]; error?: string; party?: string | null; filter: string }>>({});
 
   const viewTests = (c: Connection) => run(async () => {
@@ -84,6 +96,13 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
   };
 
   const openNew = () => { setForm(blankForm()); setBranches([]); setError(""); setNotice(""); };
+  useEffect(() => { if (addOnly && !editId) openNew(); }, []);
+  const [editOpened, setEditOpened] = useState(false);
+  useEffect(() => {
+    if (!addOnly || !editId || editOpened) return;
+    const c = connections.find(x => x.id === editId);
+    if (c) { openEdit(c); setEditOpened(true); }
+  }, [connections, editId]);
   const openEdit = (c: Connection) => {
     setForm({
       id: c.id, label: c.label, clientId: "", clientSecret: "", baseUrl: c.baseUrl,
@@ -126,6 +145,7 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
     setForm(null);
     await load();
     onChanged();
+    onDone?.();
   });
 
   const remove = (c: Connection) => {
@@ -166,15 +186,15 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
   const formReady = form && (form.id || (form.clientId.trim().length >= 3 && form.clientSecret.trim().length >= 3));
   const canSave = Boolean(form && form.branchId.trim() && (branches.length > 0 || form.id));
 
-  return <section className="access-card flabs-theme">
-    <div className="access-card-head">
+  return <section className={`access-card flabs-theme${addOnly ? " flabs-add-only" : ""}`}>
+    {!addOnly && <div className="access-card-head">
       <div><h2>Flabs CRM accounts</h2><p>Connect lab, corporate and referral accounts here. Each account has its own branch and rates.</p></div>
       <span className={`access-status ${connections.length ? "approved" : "pending"}`}>{connections.length} connected</span>
-    </div>
+    </div>}
 
     {!canPersist && <div className="access-message error"><X size={16} />FLABS_SECRET_KEY is not set on the server. Secrets will only stay in server memory and must be entered again after a restart.</div>}
 
-    <div className="flabs-accounts">
+    {!addOnly && <div className="flabs-accounts">
       {connections.map(c => <div key={c.id} className={`flabs-account ${c.isDefault ? "is-default" : ""}`}>
         <div className="flabs-account-head">
           <div>
@@ -188,9 +208,12 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
         <div className="credential-actions">
           {canPrebook && <Button variant="default" size="sm" disabled={busy} onClick={() => setPrebookFor(prebookFor === c.id ? null : c.id)}><Receipt size={13} /> {prebookFor === c.id ? "Close pre-booking" : "Pre-booking"}</Button>}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => setCorpFor(corpFor === c.id ? null : c.id)}><Building2 size={13} /> {corpFor === c.id ? "Close corporates" : "Corporates"}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setRefFor(refFor?.id === c.id && refFor.kind === "hospital" ? null : { id: c.id, kind: "hospital" })}><Hospital size={13} /> {refFor?.id === c.id && refFor.kind === "hospital" ? "Close hospitals" : "Hospitals"}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setRefFor(refFor?.id === c.id && refFor.kind === "doctor" ? null : { id: c.id, kind: "doctor" })}><Stethoscope size={13} /> {refFor?.id === c.id && refFor.kind === "doctor" ? "Close doctors" : "Doctors"}</Button>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void sync(c)}><RefreshCw size={13} /> Sync</Button>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => flabsTests[c.id] ? hideTests(c.id) : void viewTests(c)}>{flabsTests[c.id] ? "Hide Flabs tests" : "View Flabs tests"}</Button>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => setMappingFor(mappingFor === c.id ? null : c.id)}>{mappingFor === c.id ? "Close mapping" : "Map tests"}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => openMapping(c.id, "test")}>{mappingFor === c.id && mappingTab === "test" ? "Close mapping" : "Map tests"}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => openMapping(c.id, "package")}>{mappingFor === c.id && mappingTab === "package" ? "Close mapping" : "Map packages"}</Button>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void registerWebhooks(c)}>Register webhooks</Button>
           {!c.isDefault && <Button variant="outline" size="sm" disabled={busy} onClick={() => void makeDefault(c)}><Star size={13} /> Set as default</Button>}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => openEdit(c)}><Pencil size={13} /> Edit</Button>
@@ -198,7 +221,8 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
         </div>
         {canPrebook && prebookFor === c.id && <PreBookingForm connectionId={c.id} embedded />}
         {corpFor === c.id && <FlabsCorporates connectionId={c.id} />}
-        {mappingFor === c.id && <FlabsMapping connectionId={c.id} label={c.label} onChanged={() => void load()} onClose={() => setMappingFor(null)} />}
+        {refFor?.id === c.id && <FlabsReferralsPanel key={refFor.kind} connectionId={c.id} kind={refFor.kind} />}
+        {mappingFor === c.id && <FlabsMapping key={mappingTab} connectionId={c.id} label={c.label} initialTab={mappingTab} onChanged={() => void load()} onClose={() => setMappingFor(null)} />}
         {flabsTests[c.id] && <div className="flabs-tests">
           {flabsTests[c.id].error && (/only with a corporate/.test(flabsTests[c.id].error!)
             ? <div className="plain-hint"><span>{flabsTests[c.id].error}</span></div>
@@ -222,9 +246,9 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
         </div>}
       </div>)}
       {connections.length === 0 && !form && <p className="delivery-reason">No account is connected yet.</p>}
-    </div>
+    </div>}
 
-    {!form && <div className="credential-actions">
+    {!form && !addOnly && <div className="credential-actions">
       <Button variant="default" onClick={openNew}><Plus size={15} /> Add new Flabs account</Button>
     </div>}
 
@@ -253,6 +277,14 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
               <select value={form.branchId} onChange={e => setForm({ ...form, branchId: e.target.value })}>
                 {branches.map(b => <option key={b.branchID} value={b.branchID}>{b.name} ({b.branchID})</option>)}
               </select>
+              {(() => {
+                const sel = branches.find(b => b.branchID === form.branchId);
+                if (!sel) return null;
+                const pins = sel.serviceablePincodes ?? [];
+                return <small>{sel.address ? `${sel.address}. ` : ""}{pins.length
+                  ? `Collects from ${pins.length} pincode${pins.length === 1 ? "" : "s"}: ${pins.slice(0, 6).join(", ")}${pins.length > 6 ? "…" : ""}`
+                  : "No home-collection pincodes set in Flabs."}</small>;
+              })()}
             </label>
           : <label className="field"><span>Branch ID *</span><input value={form.branchId} onChange={e => setForm({ ...form, branchId: e.target.value })} /></label>}
         <label className="field"><span>How to send</span>
@@ -266,7 +298,7 @@ export default function FlabsConnect({ canPrebook, onChanged }: { canPrebook: bo
 
       <div className="credential-actions">
         <Button variant="default" disabled={busy || !canSave || (form.partyField !== "" && !form.partyId.trim())} onClick={() => void save()}><ShieldCheck size={15} /> {form.id ? "Save" : "2. Save"}</Button>
-        <Button variant="outline" disabled={busy} onClick={() => setForm(null)}>Cancel</Button>
+        <Button variant="outline" disabled={busy} onClick={() => { setForm(null); onDone?.(); }}>Cancel</Button>
       </div>
     </div>}
 

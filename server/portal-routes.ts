@@ -307,7 +307,12 @@ export function registerPortalRoutes(app: express.Express) {
     name: z.string().trim().min(2).max(100),
     city: z.string().trim().max(60).optional(),
     contactEmail: z.string().trim().email().optional().or(z.literal("")),
-    active: z.boolean().optional()
+    active: z.boolean().optional(),
+    contact: z.string().trim().regex(/^\d{10}$/, "Contact number: 10 digits").optional().or(z.literal("")),
+    address: z.string().trim().max(300).optional(),
+    location: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullable().optional(),
+    serviceablePincodes: z.array(z.string().trim().regex(/^\d{6}$/, "Each pincode must be 6 digits")).max(2000)
+      .transform(list => [...new Set(list)].sort()).optional()
   });
 
   app.post("/api/portal/labs", requirePermission("labs:manage"), async (req, res) => {
@@ -317,7 +322,11 @@ export function registerPortalRoutes(app: express.Express) {
     const workspace = targetWorkspace(await requestScope(req));
     if (workspace === "ambiguous") return res.status(400).json({ error: "Pick one workspace in the workspace switcher first; the new lab is added to it." });
     if ((await store.docList<PortalLab>(LABS, { code: parsed.data.code })).length) return res.status(409).json({ error: "A lab with this code exists." });
-    const lab: PortalLab = { id: newId("lab"), code: parsed.data.code, name: parsed.data.name, city: parsed.data.city || undefined, contactEmail: parsed.data.contactEmail || undefined, active: true, createdAt: new Date().toISOString(), creator: actorOf(req) };
+    const d = parsed.data;
+    const lab: PortalLab = {
+      id: newId("lab"), code: d.code, name: d.name, city: d.city || undefined, contactEmail: d.contactEmail || undefined, active: true, createdAt: new Date().toISOString(), creator: actorOf(req),
+      contact: d.contact || undefined, address: d.address || undefined, location: d.location ?? null, serviceablePincodes: d.serviceablePincodes ?? []
+    };
     await store.docPut(LABS, lab);
     if (workspace) await addToWorkspace(workspace, "labIds", lab.id);
     await recordAudit({ actor: `healjour_admin:${req.portalUser!.email}`, action: "lab_portal.lab.create", detail: `${lab.code} ${lab.name}${workspace ? ` in workspace ${workspace.code}` : ""}` });
@@ -333,7 +342,7 @@ export function registerPortalRoutes(app: express.Express) {
     const next = { ...lab, ...Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) } as PortalLab;
     next.code = lab.code; // the code identifies the lab in case numbers and logs
     await store.docPut(LABS, next);
-    await recordAudit({ actor: `healjour_admin:${req.portalUser!.email}`, action: "lab_portal.lab.update", detail: `${lab.code}: ${next.active ? "active" : "paused"}` });
+    await recordAudit({ actor: `healjour_admin:${req.portalUser!.email}`, action: "lab_portal.lab.update", detail: `${lab.code}: ${next.active ? "active" : "paused"}; changed ${Object.keys(parsed.data).join(", ") || "nothing"}` });
     res.json({ ok: true, lab: next });
   });
 

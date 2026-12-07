@@ -51,7 +51,11 @@ export type PortalUser = {
   creator?: Actor;          // who created this account (name + user ID, and the Super Admin if done via "Login as")
 };
 export type PublicUser = Omit<PortalUser, "passwordHash">;
-export type PortalLab = { id: string; code: string; name: string; city?: string; contactEmail?: string; active: boolean; createdAt: string; creator?: Actor };
+export type PortalLab = {
+  id: string; code: string; name: string; city?: string; contactEmail?: string; active: boolean; createdAt: string; creator?: Actor;
+  /** Branch details shown to API partners (GET /api/v1/branches). */
+  contact?: string; address?: string; location?: { lat: number; lng: number } | null; serviceablePincodes?: string[];
+};
 // impersonatorId: a Super Admin used "Login as" to open this user's account (short session, fully audited).
 type Session = { id: string; userId: string; expiresAt: string; createdAt: string; userAgent?: string; impersonatorId?: string; reason?: string };
 const IMPERSONATION_MINUTES = 60;

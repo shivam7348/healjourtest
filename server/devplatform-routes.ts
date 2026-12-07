@@ -150,6 +150,26 @@ export function registerDevPlatformRoutes(app: express.Express) {
     ok(res, { labs: labs.sort((a, b) => a.name.localeCompare(b.name)).map(l => ({ id: l.id, code: l.code, name: l.name, city: l.city ?? null })) });
   });
 
+  // Same shape as Flabs GET /client/labs. branchID is the lab id: send it as labId in POST /bookings.
+  app.get("/api/v1/branches", async (req, res) => {
+    const c = req.apiClient!;
+    const pincode = String(req.query.pincode ?? "").trim();
+    if (pincode && !/^\d{6}$/.test(pincode)) return fail(res, 400, "invalid_pincode", "pincode must be 6 digits.");
+    const labs = (await store().docList<PortalLab>(LABS)).filter(l => l.active && (c.kind === "partner" || l.id === c.labId))
+      .filter(l => !pincode || (l.serviceablePincodes ?? []).includes(pincode))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    ok(res, {
+      ...(pincode ? { pincode } : {}),
+      branches: labs.map(l => ({
+        branchID: l.id, code: l.code, name: l.name, city: l.city ?? null,
+        contact: l.contact ? Number(l.contact) : null,
+        address: l.address ?? "",
+        location: l.location ?? null,
+        serviceablePincodes: [...(l.serviceablePincodes ?? [])].sort()
+      }))
+    });
+  });
+
   // ---------- bookings ----------
   const bookingSchema = z.object({
     labId: z.string().min(1).max(80),

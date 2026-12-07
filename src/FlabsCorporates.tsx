@@ -11,8 +11,8 @@ type Test = { _id: string; name: string; code: string; cost: number };
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Loads a Flabs account's corporates and the saved Healjour → Flabs corporate mapping. */
-export async function fetchCorporates(connectionId: string): Promise<CorporatesResponse> {
-  const res = await fetch(`/api/flabs/connections/${encodeURIComponent(connectionId)}/corporates`);
+export async function fetchCorporates(connectionId: string, branchId?: string): Promise<CorporatesResponse> {
+  const res = await fetch(`/api/flabs/connections/${encodeURIComponent(connectionId)}/corporates${branchId ? `?branchID=${encodeURIComponent(branchId)}` : ""}`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Could not load corporates.");
   return data;

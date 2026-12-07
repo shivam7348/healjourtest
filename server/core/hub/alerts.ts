@@ -110,6 +110,14 @@ export async function setAlertStatus(id: string, status: "acknowledged" | "resol
   return next;
 }
 
+/** Resolves any open alert with this key, e.g. once a failed paid booking goes through. Never throws. */
+export async function resolveAlertsByKey(key: string, by: string) {
+  try {
+    const open = (await getStore().docList<Alert>(ALERTS, { key })).filter(a => a.status !== "resolved");
+    for (const a of open) await setAlertStatus(a.id, "resolved", by);
+  } catch { /* best effort */ }
+}
+
 export const listAlerts = async () => (await getStore().docList<Alert>(ALERTS)).sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 300);
 
 // Every call that ends in dead letters raises an alert (except the alert channel itself, to avoid a loop).

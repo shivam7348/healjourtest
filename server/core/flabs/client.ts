@@ -95,7 +95,13 @@ async function authed(config: FlabsConfig, path: string, init: RequestInit = {})
 }
 
 export function describeFlabsError(status: number, body: any) {
-  return body?.error?.details || body?.message || `Flabs responded with HTTP ${status}.`;
+  const text = body?.error?.details || body?.message || `Flabs responded with HTTP ${status}.`;
+  // A 500 from Flabs is a crash on their side: say so, and keep any extra detail they sent.
+  if (status >= 500) {
+    const extra = body?.error?.details && body?.message && body.error.details !== body.message ? ` (${body.message})` : "";
+    return `${text}${extra} — Flabs server error ${status}. The request reached Flabs but it failed while saving.`;
+  }
+  return text;
 }
 
 /** Corporate and referral accounts see their own prices: the tests and packages lists are filtered by party. */
@@ -125,10 +131,16 @@ export async function listTests(config: FlabsConfig, branchID: string, partyOver
   return (body.tests ?? []) as FlabsTest[];
 }
 
-export async function listPackages(config: FlabsConfig, branchID: string) {
-  const { status, body } = await authed(config, `/client/crm/packages?branchID=${encodeURIComponent(branchID)}${partyQuery(config.party)}`);
+/** Packages of a branch (GET /client/crm/packages). `total` is the party's price; `tests` are the bundled tests. */
+export type FlabsPackage = { _id: string; name: string; code: string; total: number; tests: Array<{ test: string; name: string }> };
+
+export async function listPackages(config: FlabsConfig, branchID: string, partyOverride?: FlabsParty): Promise<FlabsPackage[]> {
+  const { status, body } = await authed(config, `/client/crm/packages?branchID=${encodeURIComponent(branchID)}${partyQuery(partyOverride ?? config.party)}`);
   if (status !== 200) throw catalogError(status, body);
-  return (body.packages ?? []) as Array<{ _id: string; name: string; code: string; total: number }>;
+  return ((body.packages ?? []) as Array<Partial<FlabsPackage>>).map(p => ({
+    _id: String(p._id ?? ""), name: String(p.name ?? ""), code: String(p.code ?? ""), total: Number(p.total ?? 0),
+    tests: (p.tests ?? []).map(t => ({ test: String(t.test ?? ""), name: String(t.name ?? "") }))
+  }));
 }
 
 /** Active corporates of a branch (GET /client/crm/corporates). Each _id is sent as corporateUser. */
@@ -136,6 +148,54 @@ export async function listCorporates(config: FlabsConfig, branchID: string) {
   const { status, body } = await authed(config, `/client/crm/corporates?branchID=${encodeURIComponent(branchID)}`);
   if (status !== 200) throw new FlabsError(status, describeFlabsError(status, body));
   return ((body.corporates ?? []) as Array<{ _id: string; name: string }>).map(c => ({ id: String(c._id), name: String(c.name ?? "") }));
+}
+
+/** Active referral doctors of a branch (GET /client/crm/doctors). Each _id is sent as referredOrganization / doctor. */
+export async function listDoctors(config: FlabsConfig, branchID: string) {
+  const { status, body } = await authed(config, `/client/crm/doctors?branchID=${encodeURIComponent(branchID)}`);
+  if (status !== 200) throw new FlabsError(status, describeFlabsError(status, body));
+  return ((body.doctors ?? []) as Array<{ _id: string; name: string }>).map(d => ({ id: String(d._id), name: String(d.name ?? "") }));
+}
+
+/** Active referral hospitals of a branch (GET /client/crm/hospitals). Each _id is sent as referredHospitalOrganization / hospital. */
+export async function listHospitals(config: FlabsConfig, branchID: string) {
+  const { status, body } = await authed(config, `/client/crm/hospitals?branchID=${encodeURIComponent(branchID)}`);
+  if (status !== 200) throw new FlabsError(status, describeFlabsError(status, body));
+  return ((body.hospitals ?? []) as Array<{ _id: string; name: string }>).map(h => ({ id: String(h._id), name: String(h.name ?? "") }));
+}
+
+export type FlabsBranch = {
+  branchID: string;
+  name: string;
+  contact?: string;
+  address: string;
+  location: { lat: number; lng: number } | null;
+  serviceablePincodes: string[];
+};
+
+/** Normalises one branch from GET /client/labs. */
+function toBranch(b: Record<string, unknown>): FlabsBranch {
+  const loc = b.location as { lat?: unknown; lng?: unknown } | null | undefined;
+  const lat = Number(loc?.lat), lng = Number(loc?.lng);
+  return {
+    branchID: String(b.branchID ?? ""),
+    name: String(b.name ?? ""),
+    contact: b.contact != null && b.contact !== "" ? String(b.contact) : undefined,
+    address: typeof b.address === "string" ? b.address : "",
+    location: loc && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null,
+    serviceablePincodes: Array.isArray(b.serviceablePincodes) ? b.serviceablePincodes.map(String) : []
+  };
+}
+
+/**
+ * Active branches of the account (GET /client/labs), with address, map position and the pincodes each
+ * collects samples from. With `pincode`, Flabs returns only the branches that serve it.
+ */
+export async function listBranches(config: FlabsConfig, pincode?: string) {
+  const q = pincode ? `?pincode=${encodeURIComponent(pincode)}` : "";
+  const { status, body } = await authed(config, `/client/labs${q}`);
+  if (status !== 200) throw new FlabsError(status, describeFlabsError(status, body));
+  return ((body.branches ?? []) as Array<Record<string, unknown>>).map(toBranch);
 }
 
 /**
@@ -153,7 +213,7 @@ export async function testFlabsConnection(input: { clientId: string; clientSecre
   }
   const branches = await call(config, "/client/labs", { headers: { Authorization: `Bearer ${login.body.authToken}` } });
   if (branches.status !== 200) throw new FlabsError(branches.status, describeFlabsError(branches.status, branches.body));
-  return (branches.body.branches ?? []) as Array<{ branchID: string; name: string; contact?: string }>;
+  return ((branches.body.branches ?? []) as Array<Record<string, unknown>>).map(toBranch);
 }
 
 export type CreateLeadPayload = Record<string, unknown>;

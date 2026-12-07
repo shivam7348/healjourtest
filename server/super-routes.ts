@@ -12,7 +12,7 @@ import {
 } from "./core/portal/auth.js";
 import { actorOf as requestActor, type Actor } from "./core/portal/actor.js";
 import {
-  ACTIONS, ALL_ACTIONS, ALL_MODULES, ALL_PAGES, ALL_PERMISSIONS, FULL_ACCESS, getSystemSettings, isPageId, isPermission, isSuperAdmin, listAdminRoles, MODULES, PAGES,
+  ACTIONS, ALL_ACTIONS, ALL_MODULES, ALL_PAGES, ALL_PERMISSIONS, FULL_ACCESS, fullAccessRole, getSystemSettings, isPageId, isPermission, isSuperAdmin, listAdminRoles, MODULES, PAGES,
   rolePages, rolePermissions, ROLES_COLLECTION, WORKSPACE_PAGES, type AdminRole, type PageId, type PermissionId, type SystemSettings
 } from "./core/portal/access.js";
 import { listWorkspaces, nextTenantId, WORKSPACES, workspaceTagger, type Workspace } from "./core/portal/tenancy.js";
@@ -118,12 +118,18 @@ export function registerSuperRoutes(app: express.Express) {
   app.put("/api/super/admins/:id", async (req, res) => {
     const p = z.object({
       name: z.string().trim().min(2).max(80).optional(), active: z.boolean().optional(),
+      email: z.string().trim().toLowerCase().email("Enter a valid email.").max(160).optional(),
       adminRoleId: z.string().min(1).max(80).optional(), isSuperAdmin: z.boolean().optional(),
       workspaceIds: workspaceIdsSchema.optional()
     }).safeParse(req.body);
     if (!p.success) return res.status(400).json({ error: zerr(p.error) });
     const user = await store().docGet<PortalUser>(USERS, String(req.params.id));
     if (!user || user.role !== "healjour_admin") return res.status(404).json({ error: "Admin not found." });
+    // The email is the sign-in name, so it must stay unique across every user (admins and lab users).
+    const emailChange = p.data.email && p.data.email !== user.email ? p.data.email : undefined;
+    if (emailChange && (await store().docList<PortalUser>(USERS, { email: emailChange })).some(u => u.id !== user.id)) {
+      return res.status(400).json({ error: "Another user already signs in with this email." });
+    }
     const self = user.id === req.portalUser!.id;
     if (self && (p.data.active === false || p.data.isSuperAdmin === false)) return res.status(400).json({ error: "You cannot disable yourself or remove your own Super Admin access." });
     const losingSuper = user.isSuperAdmin && user.active && (p.data.active === false || p.data.isSuperAdmin === false);
@@ -132,7 +138,7 @@ export function registerSuperRoutes(app: express.Express) {
     if (p.data.adminRoleId && !roles.some(r => r.id === p.data.adminRoleId)) return res.status(400).json({ error: "Unknown admin role." });
     if (await unknownWorkspace(p.data.workspaceIds)) return res.status(400).json({ error: "Unknown workspace." });
     const next: PortalUser = {
-      ...user, name: p.data.name ?? user.name, active: p.data.active ?? user.active,
+      ...user, name: p.data.name ?? user.name, email: emailChange ?? user.email, active: p.data.active ?? user.active,
       isSuperAdmin: p.data.isSuperAdmin ?? user.isSuperAdmin,
       adminRoleId: p.data.adminRoleId === undefined ? user.adminRoleId : p.data.adminRoleId === FULL_ACCESS.id ? undefined : p.data.adminRoleId,
       workspaceIds: p.data.workspaceIds === undefined ? user.workspaceIds : [...new Set(p.data.workspaceIds)]
@@ -147,7 +153,8 @@ export function registerSuperRoutes(app: express.Express) {
       p.data.active !== undefined && p.data.active !== user.active ? (next.active ? "enabled" : "disabled") : "",
       p.data.isSuperAdmin !== undefined && p.data.isSuperAdmin !== Boolean(user.isSuperAdmin) ? (next.isSuperAdmin ? "made Super Admin" : "Super Admin removed") : "",
       p.data.adminRoleId !== undefined && (p.data.adminRoleId === FULL_ACCESS.id ? undefined : p.data.adminRoleId) !== user.adminRoleId ? `role → ${roleName(roles, next.adminRoleId)}` : "",
-      p.data.name && p.data.name !== user.name ? `renamed to ${next.name}` : ""
+      p.data.name && p.data.name !== user.name ? `renamed to ${next.name}` : "",
+      emailChange ? `email → ${emailChange}` : ""
     ].filter(Boolean).join(", ") || "no change";
     await recordAudit({ actor: actorOf(req), action: "super.admin.update", detail: `${user.email}: ${changes}` });
     res.json({ ok: true, user: publicUser(next) });
@@ -262,22 +269,31 @@ export function registerSuperRoutes(app: express.Express) {
     res.json({ ok: true, role });
   });
   app.put("/api/super/roles/:id", async (req, res) => {
-    const role = await store().docGet<AdminRole>(ROLES_COLLECTION, String(req.params.id));
-    if (!role) return res.status(404).json({ error: req.params.id === FULL_ACCESS.id ? "The built-in Full access role cannot be changed." : "Role not found." });
+    const isFull = req.params.id === FULL_ACCESS.id;
+    // Full access: edits are saved under its own id on top of the built-in default.
+    const role = isFull ? await fullAccessRole() : await store().docGet<AdminRole>(ROLES_COLLECTION, String(req.params.id));
+    if (!role) return res.status(404).json({ error: "Role not found." });
     const p = roleBody.safeParse(req.body);
     if (!p.success) return res.status(400).json({ error: zerr(p.error) });
     const before = rolePermissions(role);
     const next: AdminRole = {
       ...role, name: p.data.name, description: p.data.description, permissions: cleanPerms(p.data.permissions),
       modules: undefined, pages: p.data.pages ? [...new Set(p.data.pages)] : role.pages, updatedAt: now(),
-      updater: requestActor(req)
+      updater: requestActor(req), ...(isFull ? { builtIn: true, createdAt: role.createdAt || now() } : {})
     };
+    if ((await listAdminRoles()).some(r => r.id !== next.id && r.name.toLowerCase() === next.name.toLowerCase())) return res.status(409).json({ error: "A role with this name exists." });
     await store().docPut(ROLES_COLLECTION, next);
     const added = next.permissions.filter(x => !before.includes(x)), removed = before.filter(x => !next.permissions.includes(x));
     await recordAudit({ actor: actorOf(req), action: "super.role.update", detail: `${next.name}: +[${added.join(", ")}] -[${removed.join(", ")}]; ${pageDiff(next, role)}` });
     res.json({ ok: true, role: next });
   });
   app.delete("/api/super/roles/:id", async (req, res) => {
+    // Full access cannot be deleted; deleting its saved edit puts back the built-in default (every page and action).
+    if (req.params.id === FULL_ACCESS.id) {
+      await store().docDelete(ROLES_COLLECTION, FULL_ACCESS.id);
+      await recordAudit({ actor: actorOf(req), action: "super.role.update", detail: "Full access: reset to the built-in default (every module and action)." });
+      return res.json({ ok: true, reset: true });
+    }
     const role = await store().docGet<AdminRole>(ROLES_COLLECTION, String(req.params.id));
     if (!role) return res.status(404).json({ error: "Role not found." });
     const using = (await admins()).filter(u => u.adminRoleId === role.id);

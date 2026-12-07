@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Plus, Receipt, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PickerItem } from "./FlabsBookingForm";
+import FlabsConnect from "./FlabsConnect";
+import FlabsReferralPicker, { useFlabsReferrals } from "./FlabsReferralPicker";
 
 type Connection = { id: string; label: string; branchId: string | null; isDefault: boolean; party: { field: string; id: string } | null };
 type PackageOption = PickerItem & { testCodes: string[] };
@@ -37,6 +39,7 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
   const [connectionId, setConnectionId] = useState("");
   const [options, setOptions] = useState<Options | null>(null);
   const [settings, setSettings] = useState<Settings>(EMPTY_SETTINGS);
+  const referrals = useFlabsReferrals(connectionId);
   const [f, setF] = useState({
     first_name: "", last_name: "", gender: "", age: "", age_type: "year",
     integrator_id: "", lead_source: "", barCode: "", doctor: "", hospital: "", rate_list_type: ""
@@ -59,18 +62,17 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
   // party (corporate/referral) only applies to leads. Lab accounts without a party are listed first.
   const labAccounts = [...connections].sort((a, b) => Number(Boolean(a.party)) - Number(Boolean(b.party)));
 
-  useEffect(() => {
-    void (async () => {
-      const res = await fetch("/api/flabs/connections");
-      if (!res.ok) return;
-      const data = await res.json();
-      const all: Connection[] = data.connections;
-      setConnections(all);
-      const labs = [...all].sort((a, b) => Number(Boolean(a.party)) - Number(Boolean(b.party)));
-      const def = (fixedId ? labs.find(c => c.id === fixedId) : undefined) ?? labs.find(c => c.isDefault) ?? labs[0];
-      if (def) setConnectionId(def.id);
-    })();
-  }, [fixedId]);
+  const loadConnections = async () => {
+    const res = await fetch("/api/flabs/connections");
+    if (!res.ok) return;
+    const data = await res.json();
+    const all: Connection[] = data.connections;
+    setConnections(all);
+    const labs = [...all].sort((a, b) => Number(Boolean(a.party)) - Number(Boolean(b.party)));
+    const def = (fixedId ? labs.find(c => c.id === fixedId) : undefined) ?? labs.find(c => c.isDefault) ?? labs[0];
+    if (def) setConnectionId(def.id);
+  };
+  useEffect(() => { void loadConnections(); }, [fixedId]);
 
   const loadOptions = async (id: string) => {
     const res = await fetch(`/api/flabs/booking-options?connectionId=${encodeURIComponent(id)}`);
@@ -148,6 +150,38 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
     finally { setDocBusy(false); }
   };
 
+  // Add a referring hospital right from the pre-booking form, same as a doctor: saved to this lab's setup and selected.
+  const [newHospital, setNewHospital] = useState({ open: false, name: "", flabsId: "" });
+  const [hospBusy, setHospBusy] = useState(false);
+  const [hospError, setHospError] = useState("");
+  const addHospital = async () => {
+    const name = newHospital.name.trim();
+    const flabsId = newHospital.flabsId.trim();
+    if (name.length < 2 || flabsId.length < 2) return setHospError("Enter the hospital's name and Flabs hospital ID.");
+    if (settings.hospitals.some(h => h.flabsId === flabsId)) return setHospError("This Flabs hospital ID is already in the list.");
+    setHospBusy(true); setHospError("");
+    try {
+      const body = {
+        leadSources: settings.leadSources,
+        rateListTypes: settings.rateListTypes,
+        doctors: settings.doctors.map(({ name: n, flabsId: id }) => ({ name: n, flabsId: id })),
+        hospitals: [...settings.hospitals.map(({ name: n, flabsId: id }) => ({ name: n, flabsId: id })), { name, flabsId }],
+        autoPrebooking: Boolean(settings.autoPrebooking),
+        defaultLeadSource: settings.defaultLeadSource || undefined,
+        defaultRateListType: settings.defaultRateListType || undefined
+      };
+      const res = await fetch(`/api/flabs/connections/${encodeURIComponent(connectionId)}/prebooking-settings`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not save the hospital.");
+      await loadSettings(connectionId);
+      setF(prev => ({ ...prev, hospital: flabsId }));
+      setNewHospital({ open: false, name: "", flabsId: "" });
+    } catch (e) { setHospError(e instanceof Error ? e.message : "Could not save the hospital."); }
+    finally { setHospBusy(false); }
+  };
+
   const canSubmit = Boolean(connectionId && f.first_name.trim() && f.gender && f.age !== "" && Number.isInteger(Number(f.age)) && f.lead_source.trim() && serviceCount > 0);
 
   const chosenTests = (options?.tests ?? []).filter(t => testCodes.includes(t.code));
@@ -190,7 +224,8 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
 
   if (connections.length === 0) {
     return <div className="content">
-      <div className="empty-state"><b>First connect a Flabs account</b><p>Go to Test Catalog → Flabs CRM accounts and add the lab account. Then you can create pre-bookings here.</p></div>
+      <div className="empty-state"><b>First connect a Flabs account</b><p>Add the lab's Flabs login below. Then you can create pre-bookings here.</p></div>
+      <FlabsConnect canPrebook={true} addOnly onChanged={() => void loadConnections()} />
     </div>;
   }
   return <div className={embedded ? "prebook-embedded flabs-theme" : "content core-page flabs-theme"}>
@@ -255,19 +290,29 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
                 ? <select value={f.rate_list_type} onChange={set("rate_list_type")}><option value="">Default</option>{settings.rateListTypes.map(s => <option key={s} value={s}>{s}</option>)}</select>
                 : <><input value={f.rate_list_type} onChange={set("rate_list_type")} placeholder="Optional" /><small>Optional. Add rate lists in Pre-booking setup to pick from a list.</small></>}
             </label>
-            <label className="field"><span>Referring doctor</span>
-              <select value={f.doctor} onChange={e => (e.target.value === "__new" ? setNewDoctor({ ...newDoctor, open: true }) : setF({ ...f, doctor: e.target.value }))}>
-                <option value="">{settings.doctors.length ? "None" : "No doctors yet"}</option>
-                {settings.doctors.map(d => <option key={d.flabsId} value={d.flabsId}>{d.name}</option>)}
-                <option value="__new">+ Add new doctor</option>
-              </select>
-            </label>
-            <label className="field"><span>Referring hospital</span>
-              <select value={f.hospital} onChange={set("hospital")} disabled={!settings.hospitals.length}>
-                <option value="">{settings.hospitals.length ? "None" : "No hospitals mapped yet"}</option>
-                {settings.hospitals.map(h => <option key={h.flabsId} value={h.flabsId}>{h.name}</option>)}
-              </select>
-            </label>
+            <div className="field"><span>Referring doctor</span>
+              <FlabsReferralPicker kind="doctor" items={referrals.data?.doctors ?? []} error={referrals.data?.doctorsError} loading={referrals.loading}
+                extra={settings.doctors.map(d => ({ id: d.flabsId, name: d.name }))}
+                value={f.doctor} onChange={id => setF(prev => ({ ...prev, doctor: id }))} onReload={() => void referrals.reload()} />
+              {!newDoctor.open && <button type="button" className="ref-pick-add" onClick={() => setNewDoctor({ ...newDoctor, open: true })}><Plus size={12} /> Doctor not in Flabs list? Add by ID</button>}
+            </div>
+            <div className="field"><span>Referring hospital</span>
+              <FlabsReferralPicker kind="hospital" items={referrals.data?.hospitals ?? []} error={referrals.data?.hospitalsError} loading={referrals.loading}
+                extra={settings.hospitals.map(h => ({ id: h.flabsId, name: h.name }))}
+                value={f.hospital} onChange={id => setF(prev => ({ ...prev, hospital: id }))} onReload={() => void referrals.reload()} />
+              {!newHospital.open && <button type="button" className="ref-pick-add" onClick={() => setNewHospital({ ...newHospital, open: true })}><Plus size={12} /> Hospital not in Flabs list? Add by ID</button>}
+            </div>
+            {newHospital.open && <div className="field full doctor-add">
+              <b>New referring hospital</b>
+              <div className="doctor-add-row">
+                <input value={newHospital.name} onChange={e => setNewHospital({ ...newHospital, name: e.target.value })} placeholder="Hospital name, e.g. City Care Hospital" />
+                <input value={newHospital.flabsId} onChange={e => setNewHospital({ ...newHospital, flabsId: e.target.value })} placeholder="Flabs hospital ID" />
+                <Button variant="default" size="sm" disabled={hospBusy} onClick={() => void addHospital()}>{hospBusy ? "Saving…" : "Save hospital"}</Button>
+                <Button variant="outline" size="sm" onClick={() => { setNewHospital({ open: false, name: "", flabsId: "" }); setHospError(""); }}>Cancel</Button>
+              </div>
+              {hospError && <div className="access-message error">{hospError}</div>}
+              <small>Saved to this lab's Pre-booking setup, so it stays in the list next time.</small>
+            </div>}
             {newDoctor.open && <div className="field full doctor-add">
               <b>New referring doctor</b>
               <div className="doctor-add-row">
@@ -290,7 +335,7 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
             <Button variant="outline" size="sm" disabled={syncing || !connectionId} onClick={() => void syncTests()}><RefreshCw size={14} className={syncing ? "spin" : ""} /> {syncing ? "Syncing…" : "Sync now"}</Button>
           </div>
           <div className="plain-hint">
-            <span>{mappedCount} of {options?.tests.length ?? 0} tests and {(options?.packages ?? []).filter(p => p.mapped).length} of {options?.packages.length ?? 0} packages are mapped to this lab in Flabs. Click <b>Map</b> on any row to link it to its Flabs {flabsCatalog?.available === false ? "ID (Flabs does not list them for this account, so type the ID Flabs gave you)" : "test or package"}.{syncNote ? ` ${syncNote}` : ""}</span>
+            <span>{mappedCount} of {options?.tests.length ?? 0} tests and {(options?.packages ?? []).filter(p => p.mapped).length} of {options?.packages.length ?? 0} packages are mapped to this lab in Flabs. Click <b>Map</b> on any row to pick its Flabs {flabsCatalog?.available === false ? "ID (Flabs did not list them for this branch, so type the ID Flabs gave you)" : `test or package from this branch's list (${flabsCatalog?.tests.length ?? "…"} tests, ${flabsCatalog?.packages.length ?? "…"} packages)`}.{syncNote ? ` ${syncNote}` : ""}</span>
           </div>
           <CatalogChecklist label="Tests" kind="test" connectionId={connectionId} flabsList={flabsCatalog} onMapped={() => void loadOptions(connectionId)}
             items={options?.tests ?? []} selected={testCodes} onChange={setTestCodes} />
@@ -324,7 +369,7 @@ export default function PreBookingForm({ connectionId: fixedId, embedded = false
             <div><span>Patient</span><strong>{f.first_name || "Not added"}{f.last_name ? ` ${f.last_name}` : ""}</strong></div>
             <div><span>Gender / age</span><strong>{f.gender || "—"} · {f.age ? `${f.age} ${f.age_type}` : "—"}</strong></div>
             <div><span>Lead source</span><strong>{f.lead_source || "Not added"}</strong></div>
-            <div><span>Doctor / hospital</span><strong>{settings.doctors.find(d => d.flabsId === f.doctor)?.name ?? "—"} · {settings.hospitals.find(h => h.flabsId === f.hospital)?.name ?? "—"}</strong></div>
+            <div><span>Doctor / hospital</span><strong>{f.doctor ? (referrals.data?.doctors.find(d => d.id === f.doctor)?.name ?? settings.doctors.find(d => d.flabsId === f.doctor)?.name ?? f.doctor) : "—"} · {f.hospital ? (referrals.data?.hospitals.find(h => h.id === f.hospital)?.name ?? settings.hospitals.find(h => h.flabsId === f.hospital)?.name ?? f.hospital) : "—"}</strong></div>
             <div><span>Services</span><strong>{serviceCount} selected{unmappedChosen.length ? ` (${unmappedChosen.length} not mapped)` : ""}</strong></div>
           </div>
           {!canSubmit && <div className="booking-hint-box">Needs: lab account, first name, gender, whole-number age, lead source, and at least one test or package.</div>}
@@ -452,7 +497,8 @@ function ReferralTable({ title, hint, rows, setRows }: { title: string; hint: st
 }
 
 export type FlabsItem = { _id: string; name: string; code: string; cost: number };
-export type FlabsCatalog = { available: boolean; tests: FlabsItem[]; packages: FlabsItem[]; error?: string };
+/** `via`: the branch list was read through this corporate (the account lists tests only with one). */
+export type FlabsCatalog = { available: boolean; tests: FlabsItem[]; packages: FlabsItem[]; error?: string; via?: { id: string; name: string } | null };
 export type MapItem = PickerItem & { flabsId?: string | null; flabsName?: string | null };
 
 /**
@@ -503,8 +549,12 @@ function CatalogChecklist({ label, kind, connectionId, flabsList, onMapped, item
   </div>;
 }
 
-export function MapEditor({ kind, connectionId, item, flabsList, onDone }: {
+export function MapEditor({ kind, connectionId, item, flabsList, onDone, corporateUser, corporateName, branchId }: {
   kind: "test" | "package"; connectionId: string; item: MapItem; flabsList: FlabsCatalog | null; onDone: () => void;
+  /** The branch the list was read from, when the form picked another branch of the login. */
+  branchId?: string;
+  /** The booking's corporate: its Flabs list (and prices) is shown and checked. */
+  corporateUser?: string; corporateName?: string;
 }) {
   const list = (kind === "test" ? flabsList?.tests : flabsList?.packages) ?? [];
   const canPick = Boolean(flabsList?.available && list.length);
@@ -520,7 +570,7 @@ export function MapEditor({ kind, connectionId, item, flabsList, onDone }: {
   const save = async () => {
     setBusy(true); setError("");
     try {
-      const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ flabsId: flabsId.trim(), flabsName: flabsName.trim() || undefined }) });
+      const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ flabsId: flabsId.trim(), flabsName: flabsName.trim() || undefined, corporateUser: corporateUser || undefined, branchID: branchId || undefined }) });
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error(data.error || "Could not map.");
       onDone();
@@ -536,6 +586,9 @@ export function MapEditor({ kind, connectionId, item, flabsList, onDone }: {
   };
 
   return <div className="map-editor">
+    {canPick && <small className="muted">{corporateUser
+      ? `Flabs ${kind}s with ${corporateName ?? "the chosen corporate"}'s prices.`
+      : flabsList?.via ? `Flabs ${kind}s of this branch (listed through corporate ${flabsList.via.name}; the ID is the same for every corporate).` : `Flabs ${kind}s of this branch.`}</small>}
     {canPick ? <div className="flabs-search">
       <label className="field"><span>Find the Flabs {kind} *</span><input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Type a name or code, e.g. cbc" autoFocus /></label>
       <div className="flabs-results" role="listbox" aria-label={`Flabs ${kind}s`}>

@@ -11,9 +11,11 @@ import { listDeadLetters, listRuns, replayDeadLetter, sinkCatalog } from "./core
 import { coreTopology, runPipeline, samplePayloads } from "./core/pipeline.js";
 import { connectStore, getStore, onStoreReconnected } from "./core/store.js";
 import type { Appointment, PartnerLab, StudioIntegration } from "./core/models.js";
-import { deleteWebhook, listPackages, listTests, listCorporates, listWebhooks, PARTY_REQUIRED_HINT, subscribeWebhook, testFlabsConnection } from "./core/flabs/client.js";
+import { deleteWebhook, listBranches, listPackages, listTests, listCorporates, listWebhooks, PARTY_REQUIRED_HINT, subscribeWebhook, testFlabsConnection, type FlabsBranch } from "./core/flabs/client.js";
 import { FLABS_EVENTS, handleFlabsEvent, saveResultRecord, type FlabsEvent, type FlabsResultRecord } from "./core/flabs/webhooks.js";
-import { buildSmartReport, renderSmartReportHtml, type ParameterRange } from "./core/flabs/smartReport.js";
+import { buildSmartReport, renderSmartReportHtml, valuesFingerprint, type ParameterRange } from "./core/flabs/smartReport.js";
+import { writeInsights, type ReportInsights } from "./core/flabs/reportInsights.js";
+import { aiEnabled } from "./core/test-builder.js";
 import { refreshRecordRanges } from "./core/flabs/reportRanges.js";
 import { syncFlabsCatalog } from "./core/flabs/sink.js";
 import { CATEGORIES, SUBCATEGORIES, categorize, withCategory } from "./core/catalog-category.js";
@@ -23,13 +25,18 @@ import {
   saveFlabsConnection, setDefaultConnection, setWebhookToken, findByWebhookToken
 } from "./core/flabs/connection.js";
 import { canPersistSecret } from "./core/flabs/vault.js";
-import { bookingSchema, sendBooking, FlabsError } from "./core/flabs/booking.js";
+import { bookingSchema, sendBooking, FlabsError, type BookingInput } from "./core/flabs/booking.js";
 import { checkAgainstSettings, emptyPrebookingSettings, preBookingSchema, prebookingSettingsSchema, sendPreBooking } from "./core/flabs/prebooking.js";
+import { flabsReferralIds, getFlabsReferrals } from "./core/flabs/referrals.js";
 import { listFolders, receiveResults, sendOrders, simulateLab } from "./core/studio-runner.js";
 import { aiStatus, draftTests, suggestMatches } from "./core/test-builder.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerFrameworkRoutes } from "./framework-routes.js";
 import { registerHubRoutes } from "./hub-routes.js";
+import { createPaymentLink, getPayment, onPaymentPaid, simulatePayment, syncPayment } from "./core/hub/payments.js";
+import { connectorMode } from "./core/hub/connectors.js";
+import { raiseAlert, resolveAlertsByKey } from "./core/hub/alerts.js";
+import { decrypt, encrypt, mask } from "./core/compliance/crypto.js";
 import { registerDevPlatformRoutes } from "./devplatform-routes.js";
 import { startScheduler } from "./core/hub/scheduler.js";
 import { linkBookingToLead } from "./core/hub/leads.js";
@@ -873,8 +880,10 @@ app.post("/api/flabs/connections/:id/default", async (req, res) => {
 
 // Live call to Flabs "List Tests" for one account. Cost follows that account's party pricing.
 app.get("/api/flabs/connections/:id/tests", async (req, res) => {
-  const config = getFlabsConfig(req.params.id);
-  if (!config) return res.status(404).json({ error: "Connection not found." });
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ error: "Connection not found." });
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ error: branchError });
   if (!config.branchId) return res.status(400).json({ error: "This account has no branch set." });
   // ?corporateUser=<Flabs corporate id> shows that corporate's prices instead of the account's own.
   const corporate = typeof req.query.corporateUser === "string" && req.query.corporateUser.trim() ? { field: "corporateUser" as const, id: req.query.corporateUser.trim() } : undefined;
@@ -892,8 +901,10 @@ const CORP_MAPS = "flabsCorporateMappings";
 const corpSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 app.get("/api/flabs/connections/:id/corporates", async (req, res) => {
-  const config = getFlabsConfig(req.params.id);
-  if (!config) return res.status(404).json({ error: "Connection not found." });
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ error: "Connection not found." });
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ error: branchError });
   const mappings = (await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id })).sort((a, b) => a.healjourName.localeCompare(b.healjourName));
   if (!config.branchId) return res.json({ branchId: null, corporates: [], mappings, error: "This account has no branch set, so Flabs corporates cannot be listed." });
   try {
@@ -977,85 +988,343 @@ app.get("/api/flabs/booking-options", async (req, res) => {
   ]);
   const testMap = new Map(mappings.filter(m => m.kind === "test").map(m => [m.healjourCode, m]));
   const packageMap = new Map(mappings.filter(m => m.kind === "package").map(m => [m.healjourCode, m]));
+  // Flabs' own packages for this account (or for the corporate chosen in the form), with bundled tests.
+  const corporateId = typeof req.query.corporateUser === "string" ? req.query.corporateUser.trim() : "";
+  const party = corporateId ? { field: "corporateUser" as const, id: corporateId } : undefined;
+  const { config: onBranch, error: branchError } = await branchConfig(req, config);
+  if (branchError) return res.status(400).json({ error: branchError });
+  const flabsPackages = onBranch.branchId
+    ? await listPackages(onBranch, onBranch.branchId, party).then(list => list.map(p => ({ id: p._id, name: p.name, code: p.code || null, price: p.total, testCount: p.tests.length, tests: p.tests.map(t => t.name) })))
+        .catch(() => [])
+    : [];
   res.json({
-    connection: { id: config.id, label: config.label, branchId: config.branchId ?? null, phase: config.phase, party: config.party ?? null },
+    connection: { id: config.id, label: config.label, branchId: onBranch.branchId ?? null, accountBranchId: config.branchId ?? null, phase: config.phase, party: config.party ?? null },
     sync,
+    flabsPackages,
     tests: tests.filter(t => t.active).map(t => ({ code: t.code, name: t.name, price: t.price, mapped: testMap.has(t.code), flabsCost: testMap.get(t.code)?.flabsCost ?? null, flabsId: testMap.get(t.code)?.flabsId ?? null, flabsName: testMap.get(t.code)?.flabsName ?? null })),
     packages: packages.filter(p => p.active).map(p => ({ code: p.code, name: p.name, price: p.price, testCodes: p.testCodes, mapped: packageMap.has(p.code), flabsId: packageMap.get(p.code)?.flabsId ?? null, flabsName: packageMap.get(p.code)?.flabsName ?? null }))
   });
 });
 
-app.post("/api/flabs/bookings", async (req, res) => {
-  const parsed = bookingSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ ok: false, error: parsed.error.issues.map(i => `${i.path.join(".") || "form"}: ${i.message}`).join(" ") });
+/** Checks the account, branch and corporate of a booking. Shared by "send now" and "pay first, then book". */
+async function bookingTarget(data: BookingInput, branchRaw: string | undefined): Promise<{ config: FlabsCfg } | { status: number; error: string }> {
+  const account = getFlabsConfig(data.connectionId);
+  if (!account) return { status: 404, error: "Flabs account not found. Connect it in Test Catalog." };
+  // The lead or booking goes to the branch chosen in the form (another lab of the same login), else the account's own.
+  const { config, error: branchError } = await branchConfig({ query: {}, body: { branchID: branchRaw } } as unknown as express.Request, account);
+  if (branchError) return { status: 400, error: branchError };
+  // A corporate is accepted when it is an active Flabs corporate of this branch, or mapped for this account.
+  if (data.corporateUser && config.party?.field !== "corporateUser") {
+    const mapped = (await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id })).some(m => m.flabsId === data.corporateUser);
+    let inFlabs = false;
+    if (!mapped && config.branchId) {
+      try { inFlabs = (await listCorporates(config, config.branchId)).some(c => c.id === data.corporateUser); } catch { /* fall back to the mapping */ }
+    }
+    if (!mapped && !inFlabs) return { status: 400, error: "This corporate is not an active Flabs corporate of this account's branch." };
   }
-  const config = getFlabsConfig(parsed.data.connectionId);
-  if (!config) return res.status(404).json({ ok: false, error: "Flabs account not found. Connect it in Test Catalog." });
-  // Only corporates mapped for this account (Labs → Corporate Mapping) can be sent.
-  if (parsed.data.corporateUser && config.party?.field !== "corporateUser") {
-    const mapped = (await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id })).some(m => m.flabsId === parsed.data.corporateUser);
-    if (!mapped) return res.status(400).json({ ok: false, error: "This corporate is not mapped for this Flabs account. Map it in Labs → Corporate Mapping first." });
-  }
+  return { config };
+}
+
+/** Sends one booking to Flabs and records it (calendar, lead link, logs, audit, auto pre-booking). */
+async function performBooking(config: FlabsCfg, data: BookingInput, creator: Actor | undefined, via = "booking_form"): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
-    const result = await sendBooking(config, parsed.data);
+    const result = await sendBooking(config, data);
     // Every booking becomes a calendar entry: scheduled if it has a time, otherwise waiting to be scheduled.
     const nowIso = new Date().toISOString();
     await getStore().saveAppointment({
       id: `apt-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`,
       integratorID: result.integratorID, leadId: result.leadId, account: config.label,
-      patientName: [parsed.data.first_name, parsed.data.last_name].filter(Boolean).join(" "),
-      contact: parsed.data.contact,
+      patientName: [data.first_name, data.last_name].filter(Boolean).join(" "),
+      contact: data.contact,
       tests: [...result.mappedTests, ...result.unmappedTests],
-      bookingType: parsed.data.bookingType, address: parsed.data.address,
-      scheduledAt: parsed.data.scheduledAt, status: "unassigned", createdAt: nowIso, updatedAt: nowIso, creator: actorOf(req)
+      bookingType: data.bookingType, address: data.address,
+      scheduledAt: data.scheduledAt, status: "unassigned", createdAt: nowIso, updatedAt: nowIso, ...(creator ? { creator } : {})
     });
     // Enquiry → booking tracking: an open lead with this phone is marked booked.
-    await linkBookingToLead(parsed.data.contact, result.integratorID).catch(() => null);
+    await linkBookingToLead(data.contact, result.integratorID).catch(() => null);
     await logIntegration({
       type: "booking", status: result.duplicate ? "duplicate" : "success", account: config.label,
-      title: result.duplicate ? "Duplicate - already in Flabs" : `${result.phase === "booking" ? "Booking" : "Lead"} created in Flabs`,
+      title: result.duplicate ? "Duplicate - already in Flabs" : `${result.phase === "booking" ? "Booking" : "Lead"} created in Flabs${via === "payment" ? " after payment" : ""}`,
       message: result.duplicate ? "Flabs returned 409: this patient already exists today, so no new entry was created." : `Flabs returned a ${result.phase} ID.`,
       integratorID: result.integratorID, leadId: result.leadId,
       details: [
-        `Patient: ${parsed.data.first_name}${parsed.data.last_name ? " " + parsed.data.last_name : ""}, contact ${parsed.data.contact}`,
+        `Patient: ${data.first_name}${data.last_name ? " " + data.last_name : ""}, contact ${data.contact}`,
         `Mapped tests (sent by Flabs ID): ${result.mappedTests.join(", ") || "none"}`,
         `Unmapped tests (sent by name): ${result.unmappedTests.join(", ") || "none"}`,
         `Mapped packages: ${result.mappedPackages.join(", ") || "none"}`,
-        `Unmapped packages (sent by name): ${result.unmappedPackages.join(", ") || "none"}`
+        `Unmapped packages (sent by name): ${result.unmappedPackages.join(", ") || "none"}`,
+        ...(result.droppedFields.length ? [`Left out (this lab refused them): ${result.droppedFields.join(", ")}`] : [])
       ]
     });
     await recordAudit({
-      actor: "booking_form", action: result.duplicate ? "flabs.booking.duplicate" : "flabs.booking.sent",
+      actor: via, action: result.duplicate ? "flabs.booking.duplicate" : "flabs.booking.sent",
       detail: `${config.label}: ${result.phase} ${result.integratorID}${result.leadId ? ` (lead ${result.leadId})` : ""}; ${result.mappedTests.length} mapped test(s), ${result.unmappedTests.length} unmapped.`
     });
     // Lab accounts with "Auto pre-booking" on also get the Flabs pre-booking, without a second form.
     const prebooking = result.duplicate ? { status: "off" as const } : await autoPrebook(config, {
       integratorId: result.integratorID,
-      first_name: parsed.data.first_name, last_name: parsed.data.last_name,
-      gender: parsed.data.gender, age: parsed.data.age, age_type: parsed.data.age_type,
-      tests: parsed.data.tests, packages: parsed.data.packages,
-      unmappedTests: parsed.data.unmappedTests.map(t => t.name),
-      unmappedPackages: parsed.data.unmappedPackages.map(p => p.name),
-      doctor: parsed.data.referredOrganization, hospital: parsed.data.referredHospitalOrganization
+      first_name: data.first_name, last_name: data.last_name,
+      gender: data.gender, age: data.age, age_type: data.age_type,
+      tests: data.tests, packages: data.packages,
+      unmappedTests: data.unmappedTests.map(t => t.name),
+      unmappedPackages: data.unmappedPackages.map(p => p.name),
+      doctor: data.referredOrganization, hospital: data.referredHospitalOrganization
     });
     const prebookingNote = describeAutoPrebook(prebooking);
-    res.json({
+    return { status: 200, body: {
       ok: true, ...result, prebooking,
       message: (result.duplicate
         ? "This patient is already in Flabs today (409). No duplicate was created."
-        : `${result.phase === "booking" ? "Booking" : "Lead"} created in Flabs.`) + (prebookingNote ? ` ${prebookingNote}` : "")
-    });
+        : `${result.phase === "booking" ? "Booking" : "Lead"} created in Flabs.`) +
+        (result.droppedFields.length ? ` The veterinary fields (${result.droppedFields.join(", ")}) were left out because this lab does not accept them.` : "") +
+        (prebookingNote ? ` ${prebookingNote}` : "")
+    } };
   } catch (error) {
     const status = error instanceof FlabsError ? (error.status >= 400 && error.status < 500 ? 400 : 502) : 500;
     await logIntegration({
-      type: "booking", status: "error", account: config.label, title: "Booking not sent",
+      type: "booking", status: "error", account: config.label, title: via === "payment" ? "Paid, but booking not sent" : "Booking not sent",
       message: error instanceof Error ? error.message : "Flabs rejected the booking.",
-      integratorID: parsed.data.integratorID ?? "(auto)", httpStatus: error instanceof FlabsError ? error.status : undefined,
-      details: [`Patient: ${parsed.data.first_name}, contact ${parsed.data.contact}`]
+      integratorID: data.integratorID ?? "(auto)", httpStatus: error instanceof FlabsError ? error.status : undefined,
+      details: [`Patient: ${data.first_name}, contact ${data.contact}`]
     });
-    res.status(status).json({ ok: false, error: error instanceof Error ? error.message : "Flabs rejected the booking." });
+    return { status, body: { ok: false, error: error instanceof Error ? error.message : "Flabs rejected the booking." } };
   }
+}
+
+const parseBooking = (body: unknown) => {
+  const parsed = bookingSchema.safeParse(body);
+  return parsed.success ? { data: parsed.data } : { error: parsed.error.issues.map(i => `${i.path.join(".") || "form"}: ${i.message}`).join(" ") };
+};
+
+app.post("/api/flabs/bookings", async (req, res) => {
+  const parsed = parseBooking(req.body);
+  if (!parsed.data) return res.status(400).json({ ok: false, error: parsed.error });
+  const target = await bookingTarget(parsed.data, req.body?.branchID);
+  if ("error" in target) return res.status(target.status).json({ ok: false, error: target.error });
+  const out = await performBooking(target.config, parsed.data, actorOf(req));
+  res.status(out.status).json(out.body);
+});
+
+// ---------- Pay first, then book ----------
+// The form is checked now and saved (encrypted) as "awaiting payment"; a Razorpay payment link goes to the patient.
+// When Razorpay confirms the payment (webhook, or "Check payment"), the booking is sent to Flabs as Paid.
+type PaidBooking = {
+  id: string; status: "awaiting_payment" | "booking" | "booked" | "failed" | "cancelled";
+  connectionId: string; branchID?: string; account: string;
+  dataEnc: string;                       // the booking form, encrypted (patient details)
+  amount: number; paymentId: string; shortUrl: string;
+  patientMasked: string; createdAt: string; updatedAt: string;
+  creator?: Actor; workspaceId?: string;
+  result?: { integratorID?: string; leadId?: string; phase?: string; duplicate?: boolean; message?: string };
+  error?: string;
+};
+const PAID_BOOKINGS = "paidBookings";
+const paidBookingRunning = new Set<string>();
+const paidBookingView = async (b: PaidBooking) => {
+  const pay = await getPayment(b.paymentId);
+  return {
+    id: b.id, status: b.status, account: b.account, amount: b.amount, shortUrl: b.shortUrl, patient: b.patientMasked,
+    paymentStatus: pay?.status ?? "unknown", paymentMode: pay ? connectorMode(pay.provider) : null, paymentId: b.paymentId,
+    result: b.result ?? null, error: b.error ?? null, createdAt: b.createdAt, updatedAt: b.updatedAt
+  };
+};
+
+/** Sends a paid booking to Flabs once. Safe to call again: only "awaiting_payment" (or a failed try) is sent. */
+async function bookAfterPayment(id: string, retry = false) {
+  if (paidBookingRunning.has(id)) return;
+  const b = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, id);
+  if (!b || !(b.status === "awaiting_payment" || (retry && b.status === "failed"))) return;
+  paidBookingRunning.add(id);
+  try {
+    await getStore().docPut(PAID_BOOKINGS, { ...b, status: "booking", updatedAt: new Date().toISOString() });
+    const data = { ...decrypt<BookingInput>(b.dataEnc), paymentStatus: "Paid" as const, paymentMode: "Razorpay UPI" as const };
+    const target = await bookingTarget(data, b.branchID);
+    const out = "error" in target ? { status: target.status, body: { ok: false, error: target.error } as Record<string, unknown> }
+      : await performBooking(target.config, data, b.creator, "payment");
+    const ok = out.body.ok === true;
+    const body = out.body as { integratorID?: string; leadId?: string; phase?: string; duplicate?: boolean; message?: string; error?: string };
+    await getStore().docPut(PAID_BOOKINGS, {
+      ...b, status: ok ? "booked" : "failed", updatedAt: new Date().toISOString(),
+      ...(ok ? { result: { integratorID: body.integratorID, leadId: body.leadId, phase: body.phase, duplicate: body.duplicate, message: body.message }, error: undefined }
+        : { error: body.error ?? "Flabs rejected the booking." })
+    });
+    if (ok) await resolveAlertsByKey(`paid-booking:${b.id}`, "payment");
+    else await raiseAlert({ key: `paid-booking:${b.id}`, source: "payments", severity: "critical", title: "Paid booking not created in Flabs", detail: `${b.account}: ${body.error ?? "unknown error"}.`, runbook: "The patient has paid. Open the booking form's payment panel (or call POST /api/flabs/bookings/pay-first/:id/retry) after fixing the cause, e.g. a test mapping." }).catch(() => undefined);
+  } finally {
+    paidBookingRunning.delete(id);
+  }
+}
+onPaymentPaid(async p => { if (p.bookingRef.startsWith("pb-")) await bookAfterPayment(p.bookingRef); });
+
+app.post("/api/flabs/bookings/pay-first", async (req, res) => {
+  const parsed = parseBooking(req.body);
+  if (!parsed.data) return res.status(400).json({ ok: false, error: parsed.error });
+  const amount = Number(req.body?.amount);
+  if (!Number.isFinite(amount) || amount < 1 || amount > 500000) return res.status(400).json({ ok: false, error: "Enter the amount to collect (at least ₹1)." });
+  if (!canSeeConnection(await requestScope(req), bookingConnectionId(parsed.data.connectionId))) return res.status(404).json({ ok: false, error: "Not found in your workspace." });
+  const target = await bookingTarget(parsed.data, req.body?.branchID);
+  if ("error" in target) return res.status(target.status).json({ ok: false, error: target.error });
+  const data = parsed.data;
+  const id = `pb-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+  const ws = targetWorkspace(await requestScope(req));
+  const phone = `+${(data.country_code || "91").replace(/\D/g, "")}${data.contact}`;
+  const services = [...data.tests.map(t => t.code), ...data.packages.map(p => p.code), ...data.unmappedTests.map(t => t.name)].slice(0, 4).join(", ");
+  const link = await createPaymentLink({
+    provider: "razorpay", bookingRef: id, patientName: [data.first_name, data.last_name].filter(Boolean).join(" "), phone,
+    email: data.email || undefined, amountRupees: amount, purpose: `Lab tests${services ? `: ${services}` : ""}`.slice(0, 120),
+    creator: actorOf(req), workspaceId: ws && ws !== "ambiguous" ? ws.id : undefined
+  });
+  if (!link.ok) return res.status(502).json({ ok: false, error: link.error });
+  const now = new Date().toISOString();
+  const doc: PaidBooking = {
+    id, status: "awaiting_payment", connectionId: data.connectionId, branchID: typeof req.body?.branchID === "string" ? req.body.branchID : undefined,
+    account: target.config.label, dataEnc: encrypt(data), amount, paymentId: link.payment.id, shortUrl: link.payment.shortUrl,
+    patientMasked: `${data.first_name} · ${mask(data.contact)}`, createdAt: now, updatedAt: now, creator: actorOf(req),
+    ...(ws && ws !== "ambiguous" ? { workspaceId: ws.id } : {})
+  };
+  await getStore().docPut(PAID_BOOKINGS, doc);
+  await logIntegration({ type: "booking", status: "info", account: doc.account, title: "Payment link sent, booking waits for payment", message: `₹${amount} via Razorpay. The booking is created in Flabs as soon as the payment is confirmed.` });
+  res.json({ ok: true, booking: await paidBookingView(doc) });
+});
+
+// Status of one pay-first booking. ?check=1 also asks Razorpay (catches a missed webhook) and books if now paid.
+app.get("/api/flabs/bookings/pay-first/:id", async (req, res) => {
+  const b = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  if (!b) return res.status(404).json({ ok: false, error: "Not found." });
+  const scope = await requestScope(req);
+  if (!canSeeConnection(scope, b.connectionId)) return res.status(404).json({ ok: false, error: "Not found." });
+  if (req.query.check === "1" && b.status === "awaiting_payment") {
+    const pay = await getPayment(b.paymentId);
+    if (pay && connectorMode(pay.provider) !== "sandbox") await syncPayment(b.paymentId).catch(() => undefined);
+  }
+  const now = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  res.json({ ok: true, booking: await paidBookingView(now ?? b) });
+});
+
+// Sandbox only: act as the patient paying, through the same signed-webhook path as a real payment.
+app.post("/api/flabs/bookings/pay-first/:id/simulate", async (req, res) => {
+  const b = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  if (!b) return res.status(404).json({ ok: false, error: "Not found." });
+  if (!canSeeConnection(await requestScope(req), b.connectionId)) return res.status(404).json({ ok: false, error: "Not found." });
+  const out = await simulatePayment(b.paymentId, req.body?.outcome === "failed" ? "failed" : "paid");
+  if (!out.ok) return res.status(400).json(out);
+  const now = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  res.json({ ok: true, booking: await paidBookingView(now ?? b) });
+});
+
+// Paid, but Flabs refused the booking: send it again (e.g. after fixing a mapping).
+app.post("/api/flabs/bookings/pay-first/:id/retry", async (req, res) => {
+  const b = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  if (!b) return res.status(404).json({ ok: false, error: "Not found." });
+  if (!canSeeConnection(await requestScope(req), b.connectionId)) return res.status(404).json({ ok: false, error: "Not found." });
+  if (b.status !== "failed") return res.status(400).json({ ok: false, error: "Only a paid booking that Flabs refused can be sent again." });
+  await bookAfterPayment(b.id, true);
+  const now = await getStore().docGet<PaidBooking>(PAID_BOOKINGS, req.params.id);
+  res.json({ ok: true, booking: await paidBookingView(now ?? b) });
+});
+
+// Referral doctors and hospitals of the account's branch, straight from Flabs (cached 10 min; ?fresh=1 reloads).
+app.get("/api/flabs/connections/:id/referrals", async (req, res) => {
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ ok: false, error: "Connection not found." });
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ ok: false, error: branchError });
+  res.json({ ok: true, ...(await getFlabsReferrals(config, { fresh: req.query.fresh === "1" })) });
+});
+
+// Branches of the account's Flabs login (GET /client/labs), cached 10 min per account; ?fresh=1 reloads.
+// With ?pincode=, also says whether the account's own branch collects from it, which branches do,
+// and which Healjour accounts the user can see are set up on those branches (to switch to).
+const branchCache = new Map<string, { at: number; branches: FlabsBranch[] }>();
+async function cachedBranches(config: NonNullable<ReturnType<typeof getFlabsConfig>>, fresh: boolean) {
+  const hit = branchCache.get(config.id);
+  if (!fresh && hit && Date.now() - hit.at < 10 * 60_000) return { branches: hit.branches, fetchedAt: new Date(hit.at).toISOString() };
+  const branches = await listBranches(config);
+  const at = Date.now();
+  branchCache.set(config.id, { at, branches });
+  return { branches, fetchedAt: new Date(at).toISOString() };
+}
+type FlabsCfg = NonNullable<ReturnType<typeof getFlabsConfig>>;
+/**
+ * One Flabs login can serve many branches (labs). The booking form may pick another branch of the same login
+ * for one lead or booking (?branchID= or body.branchID); it must be an active branch of that login.
+ * Returns the account's config with that branch, or the account's own branch when none is named.
+ */
+async function branchConfig(req: express.Request, config: FlabsCfg): Promise<{ config: FlabsCfg; error?: string }> {
+  const q = req.query.branchID, b = req.body?.branchID;
+  const raw = (typeof q === "string" ? q : typeof b === "string" ? b : "").trim();
+  if (!raw || raw === config.branchId) return { config };
+  try {
+    const { branches } = await cachedBranches(config, false);
+    if (!branches.some(x => x.branchID === raw)) return { config, error: "This branch is not an active branch of the account's Flabs login." };
+  } catch (error) {
+    return { config, error: error instanceof Error ? error.message : "Could not check the branch with Flabs." };
+  }
+  return { config: { ...config, branchId: raw } };
+}
+app.get("/api/flabs/connections/:id/branches", async (req, res) => {
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ ok: false, error: "Connection not found." });
+  // ?branchID= : report on that branch of the login (the one chosen in the booking form).
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ ok: false, error: branchError });
+  try {
+    const { branches, fetchedAt } = await cachedBranches(config, req.query.fresh === "1");
+    const current = branches.find(b => b.branchID === config.branchId) ?? null;
+    const raw = typeof req.query.pincode === "string" ? req.query.pincode.replace(/\D/g, "") : "";
+    let pincode: null | {
+      pincode: string; servesCurrent: boolean; serving: FlabsBranch[];
+      accounts: Array<{ id: string; label: string; branchId: string; branchName: string }>;
+    } = null;
+    if (/^\d{6}$/.test(raw)) {
+      const serving = branches.filter(b => b.serviceablePincodes.includes(raw));
+      const scope = await requestScope(req);
+      const accounts = listConnectionViews()
+        .filter(v => v.id !== config.id && canSeeConnection(scope, v.id))
+        .flatMap(v => {
+          const b = serving.find(s => s.branchID === v.branchId);
+          return b ? [{ id: v.id, label: v.label, branchId: b.branchID, branchName: b.name }] : [];
+        });
+      pincode = { pincode: raw, servesCurrent: serving.some(b => b.branchID === config.branchId), serving, accounts };
+    }
+    res.json({ ok: true, branches, current, accountBranchId: base.branchId ?? null, pincode, fetchedAt });
+  } catch (error) {
+    res.json({ ok: false, branches: [], current: null, pincode: null, error: error instanceof Error ? error.message : "Could not list Flabs branches." });
+  }
+});
+
+// Healjour hospital / doctor clients of an account, each mapped to a Flabs referral hospital / doctor.
+// Stored in the account's pre-booking setup lists, so the booking and pre-booking forms both use them.
+const referralMappingSchema = z.object({
+  rows: z.array(z.object({ name: z.string().trim().min(1, "Name is required.").max(120), flabsId: z.string().trim().min(1).max(64) })).max(2000)
+});
+app.put("/api/flabs/connections/:id/referral-mappings/:kind", async (req, res) => {
+  const config = getFlabsConfig(req.params.id);
+  if (!config) return res.status(404).json({ ok: false, error: "Connection not found." });
+  const kind = req.params.kind;
+  if (kind !== "doctors" && kind !== "hospitals") return res.status(404).json({ ok: false, error: "Unknown list." });
+  const parsed = referralMappingSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: parsed.error.issues.map(i => i.message).join(" ") });
+  // When Flabs answers, every mapped ID must be an active Flabs entry of this branch.
+  const live = await getFlabsReferrals(config, { fresh: true });
+  const liveIds = new Set((kind === "doctors" ? live.doctors : live.hospitals).map(r => r.id));
+  const listError = kind === "doctors" ? live.doctorsError : live.hospitalsError;
+  if (!listError) {
+    const unknown = parsed.data.rows.filter(r => !liveIds.has(r.flabsId));
+    if (unknown.length) return res.status(400).json({ ok: false, error: `Not an active Flabs ${kind === "doctors" ? "doctor" : "hospital"} in this branch: ${unknown.map(u => u.flabsId).join(", ")}.` });
+  }
+  const seen = new Set<string>();
+  const rows = parsed.data.rows
+    .filter(r => !seen.has(r.flabsId) && seen.add(r.flabsId))
+    .map(r => ({ id: `ref-${createHash("sha1").update(r.flabsId).digest("hex").slice(0, 10)}`, name: r.name, flabsId: r.flabsId }));
+  const current = (await getStore().getPrebookingSettings(config.id)) ?? emptyPrebookingSettings(config.id);
+  const settings = { ...current, [kind]: rows, updatedAt: new Date().toISOString() };
+  await getStore().savePrebookingSettings(settings);
+  await logIntegration({
+    type: "account", status: "info", account: config.label, title: kind === "doctors" ? "Doctor mapping saved" : "Hospital mapping saved",
+    message: `${rows.length} Healjour ${kind} mapped to Flabs ${kind}.`
+  });
+  res.json({ ok: true, settings });
 });
 
 // Pre-booking setup for one lab account: lead sources, rate lists, and doctor/hospital names mapped to Flabs IDs.
@@ -1106,7 +1375,8 @@ app.post("/api/flabs/prebookings", async (req, res) => {
   if (!config) return res.status(404).json({ ok: false, error: "Flabs account not found. Connect it in Test Catalog." });
   // Any account may pre-book: billing uses the account's lab login; its party only applies to leads.
   const settings = (await getStore().getPrebookingSettings(config.id)) ?? emptyPrebookingSettings(config.id);
-  const settingErrors = checkAgainstSettings(parsed.data, settings);
+  const flabsIds = parsed.data.doctor || parsed.data.hospital ? await flabsReferralIds(config) : undefined;
+  const settingErrors = checkAgainstSettings(parsed.data, settings, flabsIds);
   if (settingErrors.length) return res.status(400).json({ ok: false, error: settingErrors.join(" ") });
   const patientName = [parsed.data.first_name, parsed.data.last_name].filter(Boolean).join(" ");
   await ensureCatalogSynced(config);
@@ -1218,15 +1488,40 @@ app.get("/api/flabs/connections/:id/mapping-view", async (req, res) => {
   const config = getFlabsConfig(req.params.id);
   if (!config) return res.status(404).json({ error: "Connection not found." });
   if (!config.branchId) return res.status(400).json({ error: "This account has no branch set." });
+  // ?corporateUser=<Flabs corporate id>: list tests and packages with that corporate's prices (and the ones
+  // Flabs only lists for a corporate). Without it, the account's own party is used.
+  const corporateId = typeof req.query.corporateUser === "string" ? req.query.corporateUser.trim() : "";
+  const party = corporateId ? { field: "corporateUser" as const, id: corporateId } : undefined;
   try {
-    const flabsTests = await listTests(config, config.branchId);
+    const [flabsTests, flabsPackages] = await Promise.all([listTests(config, config.branchId, party), listPackages(config, config.branchId, party).catch(() => [])]);
     const store = getStore();
-    const [healjourTests, mappings] = await Promise.all([store.listCatalogTests(), store.listFlabsMappings(config.id)]);
+    const [healjourTests, healjourPackages, mappings] = await Promise.all([store.listCatalogTests(), store.listCatalogPackages(), store.listFlabsMappings(config.id)]);
     const testMappings = new Map(mappings.filter(m => m.kind === "test").map(m => [m.healjourCode, m]));
+    const packageMappings = new Map(mappings.filter(m => m.kind === "package").map(m => [m.healjourCode, m]));
     const usedIds = new Set([...testMappings.values()].map(m => m.flabsId));
+    const usedPackageIds = new Set([...packageMappings.values()].map(m => m.flabsId));
+    const testNames = new Map(healjourTests.map(t => [t.code, t.name]));
     res.json({
       branchId: config.branchId,
-      party: config.party ?? null,
+      party: party ?? config.party ?? null,
+      healjourPackages: healjourPackages.filter(p => p.active).map(p => {
+        const m = packageMappings.get(p.code);
+        const wanted = new Set(nameWords(p.name));
+        const suggestions = m ? [] : flabsPackages
+          .filter(f => !usedPackageIds.has(f._id))
+          .map(f => ({ f, score: (f.code && f.code.toUpperCase() === p.code.toUpperCase() ? 5 : 0) + nameWords(f.name).filter(w => wanted.has(w)).length }))
+          .filter(x => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 5)
+          .map(x => ({ _id: x.f._id, name: x.f.name, code: x.f.code, cost: x.f.total }));
+        return {
+          code: p.code, name: p.name, price: p.price, testCodes: p.testCodes,
+          includedTests: p.testCodes.map(code => ({ code, name: testNames.get(code) ?? code })),
+          mapping: m ? { flabsId: m.flabsId, flabsCode: m.flabsCode, flabsName: m.flabsName, flabsCost: m.flabsCost, source: m.source ?? "auto" } : null,
+          suggestions
+        };
+      }),
+      flabsPackages: flabsPackages.map(f => ({ _id: f._id, name: f.name, code: f.code, cost: f.total })),
       healjourTests: healjourTests.map(t => {
         const m = testMappings.get(t.code);
         const wanted = new Set(nameWords(t.name));
@@ -1252,16 +1547,53 @@ app.get("/api/flabs/connections/:id/mapping-view", async (req, res) => {
 
 // Flabs' own tests and packages for one account, for the "Map" dropdowns. Some accounts list them only
 // with a corporate; then `available` is false and staff type the Flabs ID by hand.
-app.get("/api/flabs/connections/:id/flabs-catalog", async (req, res) => {
+// Flabs packages for one account (GET /client/crm/packages), with each package's bundled tests.
+app.get("/api/flabs/connections/:id/packages", async (req, res) => {
   const config = getFlabsConfig(req.params.id);
-  if (!config || !config.branchId) return res.status(404).json({ error: "Connection not found or has no branch." });
+  if (!config) return res.status(404).json({ error: "Connection not found." });
+  if (!config.branchId) return res.status(400).json({ error: "This account has no branch set." });
   try {
-    const [tests, packages] = await Promise.all([listTests(config, config.branchId), listPackages(config, config.branchId)]);
+    const packages = await listPackages(config, config.branchId);
     res.json({
-      available: true,
-      tests: tests.map(t => ({ _id: t._id, name: t.name, code: t.code, cost: t.cost })),
-      packages: packages.map(p => ({ _id: p._id, name: p.name, code: p.code, cost: p.total }))
+      branchId: config.branchId,
+      party: config.party ?? null,
+      total: packages.length,
+      packages: packages.map(p => ({ id: p._id, name: p.name, code: p.code || null, price: p.total, testCount: p.tests.length, tests: p.tests.map(t => ({ id: t.test, name: t.name })) }))
     });
+  } catch (error) {
+    res.status(502).json({ error: error instanceof Error ? error.message : "Flabs did not return packages." });
+  }
+});
+
+/**
+ * The branch's Flabs tests and packages, for mapping. `party` (a corporate) gives that corporate's list and prices.
+ * Some accounts list tests only with a corporate/organization: then, with no party given, the branch list is read
+ * through the branch's first active corporate (IDs are the branch's; only prices differ). `via` says which one.
+ */
+async function flabsCatalogFor(config: NonNullable<ReturnType<typeof getFlabsConfig>>, party?: { field: "corporateUser"; id: string }) {
+  const branchId = config.branchId!;
+  const read = async (p?: { field: "corporateUser"; id: string }) => {
+    const [tests, packages] = await Promise.all([listTests(config, branchId, p), listPackages(config, branchId, p)]);
+    return { tests: tests.map(t => ({ _id: t._id, name: t.name, code: t.code, cost: t.cost })), packages: packages.map(pk => ({ _id: pk._id, name: pk.name, code: pk.code, cost: pk.total })) };
+  };
+  try {
+    return { ...(await read(party)), via: null as null | { id: string; name: string } };
+  } catch (error) {
+    if (party || !(error instanceof Error && error.message === PARTY_REQUIRED_HINT)) throw error;
+    const first = (await listCorporates(config, branchId).catch(() => []))[0];
+    if (!first) throw error;
+    return { ...(await read({ field: "corporateUser", id: first.id })), via: first };
+  }
+}
+const corporateQuery = (v: unknown) => (typeof v === "string" && v.trim() ? { field: "corporateUser" as const, id: v.trim().slice(0, 64) } : undefined);
+
+app.get("/api/flabs/connections/:id/flabs-catalog", async (req, res) => {
+  const base = getFlabsConfig(req.params.id);
+  if (!base || !base.branchId) return res.status(404).json({ error: "Connection not found or has no branch." });
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.json({ available: false, tests: [], packages: [], error: branchError });
+  try {
+    res.json({ available: true, ...(await flabsCatalogFor(config, corporateQuery(req.query.corporateUser))) });
   } catch (error) {
     res.json({ available: false, tests: [], packages: [], error: error instanceof Error ? error.message : "Flabs did not return its list." });
   }
@@ -1288,9 +1620,10 @@ app.put("/api/flabs/connections/:id/mappings/:kind/:code", async (req, res) => {
   let live: { _id: string; name: string; code: string; cost: number } | undefined;
   let listed = true;
   try {
-    live = kind === "test"
-      ? (await listTests(config, config.branchId)).find(t => t._id === parsed.data.flabsId)
-      : (await listPackages(config, config.branchId)).map(p => ({ _id: p._id, name: p.name, code: p.code, cost: p.total })).find(p => p._id === parsed.data.flabsId);
+    // Same list the mapping screen showed: the corporate's when one was chosen, else the branch's.
+    const { config: onBranch } = await branchConfig(req, config);
+    const list = await flabsCatalogFor(onBranch, corporateQuery(req.body?.corporateUser));
+    live = (kind === "test" ? list.tests : list.packages).find(t => t._id === parsed.data.flabsId);
   } catch (error) {
     if (!(error instanceof Error && error.message === PARTY_REQUIRED_HINT)) {
       return res.status(502).json({ error: error instanceof Error ? error.message : "Flabs did not return its list." });
@@ -1387,9 +1720,36 @@ app.get("/api/flabs/results/:id/smart-report", async (req, res) => {
     await refreshRecordRanges(rec.id);
     rec = (await getStore().docGet<FlabsResultRecord>("flabsResults", req.params.id)) ?? rec;
   }
-  const doc = await getStore().docGet<{ id: string; ranges: ParameterRange[] }>("parameterRanges", "default");
-  const report = buildSmartReport(rec, doc?.ranges ?? []);
-  res.type("text/html").send(renderSmartReportHtml(report));
+  const [doc, insights] = await Promise.all([
+    getStore().docGet<{ id: string; ranges: ParameterRange[] }>("parameterRanges", "default"),
+    getStore().docGet<ReportInsights & { id: string }>(INSIGHTS, rec.id)
+  ]);
+  const report = buildSmartReport(rec, doc?.ranges ?? [], insights);
+  res.type("text/html").send(renderSmartReportHtml(report, undefined, {
+    canGenerate: true, aiEnabled: aiEnabled(), stale: Boolean(insights && insights.fingerprint !== valuesFingerprint(rec))
+  }));
+});
+
+// Plain-language summary and health advice for one bill, written by Claude and saved with the report.
+// Sends only test names, values, units, ranges and flags (no name, phone or IDs).
+const INSIGHTS = "smartInsights";
+const insightsRunning = new Set<string>();
+app.post("/api/flabs/results/:id/insights", async (req, res) => {
+  const rec = await getStore().docGet<FlabsResultRecord>("flabsResults", req.params.id);
+  if (!rec) return res.status(404).json({ ok: false, error: "No results saved for this bill." });
+  if (insightsRunning.has(rec.id)) return res.status(409).json({ ok: false, error: "A summary is already being written for this report." });
+  insightsRunning.add(rec.id);
+  try {
+    const doc = await getStore().docGet<{ id: string; ranges: ParameterRange[] }>("parameterRanges", "default");
+    const insights = await writeInsights(buildSmartReport(rec, doc?.ranges ?? []), valuesFingerprint(rec));
+    await getStore().docPut(INSIGHTS, { id: rec.id, ...insights });
+    await logIntegration({ type: "sync", status: "info", account: rec.account, title: "Smart report summary written", message: `Bill ${rec.id}: ${insights.attention.length} point(s) to watch, ${insights.followUp.length} follow-up test(s).` });
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(502).json({ ok: false, error: error instanceof Error ? error.message : "Could not write the summary." });
+  } finally {
+    insightsRunning.delete(rec.id);
+  }
 });
 
 // Reads the reference ranges again from the bill's report PDF (e.g. after the lab uploads a corrected report).

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "cn";
-import { Eye, KeyRound, LogOut, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
+import { Eye, KeyRound, LogOut, Pencil, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PortalUser } from "../portal/api";
 import { CreatedBy, WorkspaceTag, type CreatorData, type WorkspaceTagData } from "../lib/record-tags";
@@ -74,10 +74,48 @@ export function AdminsTab({ me, run, setSecret }: { me: PortalUser; run: Run; se
   const update = (a: Admin, body: Record<string, unknown>, msg: string) => act(async () => { await call(`/api/super/admins/${a.id}`, "PUT", body); return msg; });
   const reset = (a: Admin) => act(async () => { const d = await call<{ temporaryPassword: string }>(`/api/super/admins/${a.id}/reset-password`, "POST", {}); setSecret({ email: a.email, password: d.temporaryPassword }); return `Password reset for ${a.name}; their sessions were ended.`; });
   const signOut = (a: Admin) => act(async () => { await call(`/api/super/users/${a.id}/sign-out`, "POST", {}); return `${a.name} was signed out everywhere.`; });
+  // Edit one admin in place: name, email (their sign-in), and for others also role, Super Admin and workspaces.
+  const [edit, setEdit] = useState<{ id: string; name: string; email: string; adminRoleId: string; isSuperAdmin: boolean; workspaceIds: string[] } | null>(null);
+  const openEdit = (a: Admin) => { setForm(null); setEdit({ id: a.id, name: a.name, email: a.email, adminRoleId: a.adminRoleId ?? "full-access", isSuperAdmin: Boolean(a.isSuperAdmin), workspaceIds: a.workspaceIds ?? [] }); };
+  const saveEdit = () => edit && act(async () => {
+    const a = admins.find(x => x.id === edit.id);
+    if (!a) return "Admin not found.";
+    const self = a.id === me.id;
+    const body: Record<string, unknown> = {};
+    if (edit.name.trim() !== a.name) body.name = edit.name.trim();
+    if (edit.email.trim().toLowerCase() !== a.email) body.email = edit.email.trim();
+    if (!self) {
+      if (edit.isSuperAdmin !== Boolean(a.isSuperAdmin)) body.isSuperAdmin = edit.isSuperAdmin;
+      if (!edit.isSuperAdmin && edit.adminRoleId !== (a.adminRoleId ?? "full-access")) body.adminRoleId = edit.adminRoleId;
+      if (!edit.isSuperAdmin && edit.workspaceIds.join(",") !== (a.workspaceIds ?? []).join(",")) body.workspaceIds = edit.workspaceIds;
+    }
+    if (!Object.keys(body).length) { setEdit(null); return "Nothing changed."; }
+    await call(`/api/super/admins/${a.id}`, "PUT", body);
+    setEdit(null);
+    return `${edit.name.trim() || a.name} saved.${body.email ? " They now sign in with the new email." : ""}`;
+  });
 
   return <section className="access-card">
     <div className="access-card-head"><div><h2>Healjour admins</h2><p>Each admin gets a role (which pages and actions) and workspace access (which tenants' data). Super Admins can use every page, every workspace and this console.</p></div>
-      {!form && <Button variant="default" onClick={() => setForm({ name: "", email: "", adminRoleId: "full-access", isSuperAdmin: false, workspaceIds: [] })}><UserPlus size={15} /> Add admin</Button>}</div>
+      {!form && <Button variant="default" onClick={() => { setEdit(null); setForm({ name: "", email: "", adminRoleId: "full-access", isSuperAdmin: false, workspaceIds: [] }); }}><UserPlus size={15} /> Add admin</Button>}</div>
+    {edit && (() => {
+      const self = edit.id === me.id;
+      const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(edit.email.trim());
+      return <div className="form-grid sa-form sa-edit">
+        <div className="field ws-wide"><b>Edit {self ? "your account" : "admin"}</b>{self && <small className="sa-muted">You can change your own name and email. Role and Super Admin access are changed by another Super Admin.</small>}</div>
+        <label className="field"><span>Name</span><input value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} /></label>
+        <label className="field"><span>Email (sign-in)</span><input type="email" value={edit.email} onChange={e => setEdit({ ...edit, email: e.target.value })} /></label>
+        {!self && <>
+          <label className="field"><span>Admin role</span><select value={edit.adminRoleId} disabled={edit.isSuperAdmin} onChange={e => setEdit({ ...edit, adminRoleId: e.target.value })}>
+            {!roles.some(r => r.id === edit.adminRoleId) && <option value={edit.adminRoleId} disabled>{admins.find(x => x.id === edit.id)?.roleName ?? edit.adminRoleId}</option>}
+            {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+          <label className="sa-check"><input type="checkbox" checked={edit.isSuperAdmin} onChange={e => setEdit({ ...edit, isSuperAdmin: e.target.checked })} /> Super Admin (full control)</label>
+          {!edit.isSuperAdmin && <div className="field ws-wide"><span>Workspace access</span>
+            <WorkspacePicker workspaces={workspaces} value={edit.workspaceIds} onChange={ids => setEdit({ ...edit, workspaceIds: ids })} /></div>}
+        </>}
+        <div className="builder-actions"><Button variant="default" disabled={edit.name.trim().length < 2 || !emailOk} onClick={() => void saveEdit()}><Save size={13} /> Save changes</Button><Button variant="outline" onClick={() => setEdit(null)}>Cancel</Button></div>
+      </div>;
+    })()}
     {form && <div className="form-grid sa-form">
       <label className="field"><span>Name</span><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
       <label className="field"><span>Email</span><input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label>
@@ -108,7 +146,7 @@ export function AdminsTab({ me, run, setSecret }: { me: PortalUser; run: Run; se
           <td><span className={`sa-pill ${a.active ? "ok" : "bad"}`}>{a.active ? "Active" : "Disabled"}</span>{a.mustChangePassword && <small>must set password</small>}</td>
           <td>{when(a.lastLoginAt)}</td>
           <td>{a.activeSessions}</td>
-          <td className="sa-actions">{!self && <>
+          <td className="sa-actions"><Button variant="outline" size="sm" onClick={() => openEdit(a)}><Pencil size={13} /> Edit</Button>{!self && <>
             {!a.isSuperAdmin && a.active && <Button variant="default" size="sm" title="Open this admin's account to see what they see" onClick={() => void run(async () => (await loginAs(a)) ?? "")}><Eye size={13} /> Login as</Button>}
             <Button variant="outline" size="sm" onClick={() => void update(a, { isSuperAdmin: !a.isSuperAdmin }, a.isSuperAdmin ? `${a.name} is no longer a Super Admin.` : `${a.name} is now a Super Admin.`)}>{a.isSuperAdmin ? "Remove Super" : "Make Super"}</Button>
             <Button variant="outline" size="sm" onClick={() => void reset(a)}><KeyRound size={13} /> Reset</Button>

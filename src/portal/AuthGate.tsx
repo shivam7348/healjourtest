@@ -7,11 +7,12 @@ import { ChangePassword, LoginPage } from "./LoginPage";
 import { LabPortal } from "./LabPortal";
 import { ImpersonationBanner } from "./ImpersonationBanner";
 
-export type Area = "admin" | "lab";
+export type Area = "admin" | "lab" | "any";
 
 /**
- * "/" (area "lab"): partner labs sign in and get the Lab Portal.
+ * "/" (area "any"): one sign-in for everyone. Admins get the admin app, lab users the Lab Portal; first-run setup is here too.
  * "/admin" (area "admin"): first-run setup, Healjour admin sign-in, then the full admin app.
+ * area "lab": lab-only sign-in (kept for links that still use it).
  * A signed-in user who opens the other area is pointed to the right address.
  */
 export default function AuthGate({ area }: { area: Area }) {

@@ -100,11 +100,34 @@ function SendCaseForm({ labs, onSent }: { labs: PortalLab[]; onSent: () => void 
   </section>;
 }
 
-/** Healjour admin: labs (add, pause) and each lab's users; plus the Healjour admin team. */
+type LabForm = { id?: string; code: string; name: string; city: string; contactEmail: string; contact: string; address: string; lat: string; lng: string; pincodes: string };
+const emptyLabForm = (): LabForm => ({ code: "", name: "", city: "", contactEmail: "", contact: "", address: "", lat: "", lng: "", pincodes: "" });
+const labToForm = (l: PortalLab): LabForm => ({
+  id: l.id, code: l.code, name: l.name, city: l.city ?? "", contactEmail: l.contactEmail ?? "", contact: l.contact ?? "", address: l.address ?? "",
+  lat: l.location ? String(l.location.lat) : "", lng: l.location ? String(l.location.lng) : "", pincodes: (l.serviceablePincodes ?? []).join(", ")
+});
+const splitPincodes = (text: string) => text.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+const pincodeCount = (text: string) => new Set(splitPincodes(text)).size;
+/** The request body for the lab form, or a message saying what to fix. */
+function labFormBody(f: LabForm): Record<string, unknown> | string {
+  const pins = splitPincodes(f.pincodes);
+  const bad = pins.filter(p => !/^\d{6}$/.test(p));
+  if (bad.length) return `These are not 6-digit pincodes: ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? "…" : ""}`;
+  if (f.contact && !/^\d{10}$/.test(f.contact)) return "Contact number must be 10 digits.";
+  let location: { lat: number; lng: number } | null = null;
+  if (f.lat.trim() || f.lng.trim()) {
+    const lat = Number(f.lat), lng = Number(f.lng);
+    if (!f.lat.trim() || !f.lng.trim() || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return "Enter both latitude and longitude as numbers (e.g. 28.5708 and 77.3261), or leave both empty.";
+    location = { lat, lng };
+  }
+  return { name: f.name, city: f.city, contactEmail: f.contactEmail, contact: f.contact, address: f.address, location, serviceablePincodes: [...new Set(pins)] };
+}
+
+/** Healjour admin: labs (add, edit, pause) and each lab's users; plus the Healjour admin team. */
 export function AdminLabsUsers({ me }: { me: PortalUser }) {
   const [labs, setLabs] = useState<PortalLab[]>([]);
   const [selected, setSelected] = useState<string | "healjour">("healjour");
-  const [form, setForm] = useState<{ code: string; name: string; city: string; contactEmail: string } | null>(null);
+  const [form, setForm] = useState<LabForm | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const load = async () => {
@@ -112,14 +135,22 @@ export function AdminLabsUsers({ me }: { me: PortalUser }) {
   };
   useEffect(() => { void load(); }, []);
 
-  const addLab = async () => {
+  const saveLab = async () => {
     if (!form) return;
     setError(""); setNotice("");
+    const body = labFormBody(form);
+    if (typeof body === "string") { setError(body); return; }
     try {
-      const d = await api<{ lab: PortalLab }>("/api/portal/labs", { body: form });
-      setForm(null); setNotice(`${d.lab.name} added. Now add its first user (lab admin).`);
-      await load(); setSelected(d.lab.id);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not add the lab."); }
+      if (form.id) {
+        const d = await api<{ lab: PortalLab }>(`/api/portal/labs/${form.id}`, { method: "PUT", body });
+        setForm(null); setNotice(`${d.lab.name} saved.`);
+        await load();
+      } else {
+        const d = await api<{ lab: PortalLab }>("/api/portal/labs", { body: { ...body, code: form.code } });
+        setForm(null); setNotice(`${d.lab.name} added. Now add its first user (lab admin).`);
+        await load(); setSelected(d.lab.id);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save the lab."); }
   };
   const toggle = async (lab: PortalLab) => {
     if (lab.active && !window.confirm(`Pause ${lab.name}? All its users will be signed out and cannot sign in until you resume it.`)) return;
@@ -130,17 +161,28 @@ export function AdminLabsUsers({ me }: { me: PortalUser }) {
   return <div className="content core-page flabs-theme">
     <div className="page-heading">
       <div><div className="eyebrow">LAB PORTAL</div><h1>Labs &amp; users</h1><p>Each partner lab gets its own login. Lab users see only their own lab's cases.</p></div>
-      {!form && <Button variant="default" onClick={() => setForm({ code: "", name: "", city: "", contactEmail: "" })}><Plus size={15} /> Add lab</Button>}
+      {!form && <Button variant="default" onClick={() => setForm(emptyLabForm())}><Plus size={15} /> Add lab</Button>}
     </div>
     {form && <section className="access-card">
-      <div className="access-card-head"><div><h2>New lab</h2><p>The code appears on cases and logs; it cannot change later.</p></div></div>
+      <div className="access-card-head"><div>
+        <h2>{form.id ? `Edit ${form.name || "lab"}` : "New lab"}</h2>
+        <p>{form.id ? "The code cannot change." : "The code appears on cases and logs; it cannot change later."} Address, map position and pincodes are shown to API partners in GET /api/v1/branches.</p>
+      </div></div>
       <div className="form-grid">
-        <label className="field"><span>Code *</span><input value={form.code} onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="LAB-NOIDA-01" /></label>
+        <label className="field"><span>Code *</span><input value={form.code} disabled={!!form.id} onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="LAB-NOIDA-01" /></label>
         <label className="field"><span>Name *</span><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Noida Diagnostics" /></label>
         <label className="field"><span>City</span><input value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} /></label>
         <label className="field"><span>Contact email</span><input type="email" value={form.contactEmail} onChange={e => setForm({ ...form, contactEmail: e.target.value })} /></label>
+        <label className="field"><span>Contact number</span><input inputMode="numeric" maxLength={10} value={form.contact} onChange={e => setForm({ ...form, contact: e.target.value.replace(/\D/g, "") })} placeholder="10 digits" /></label>
+        <label className="field"><span>Address</span><input value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} placeholder="C-12, Sector 18, Noida" /></label>
+        <label className="field"><span>Latitude</span><input inputMode="decimal" value={form.lat} onChange={e => setForm({ ...form, lat: e.target.value })} placeholder="28.5708" /></label>
+        <label className="field"><span>Longitude</span><input inputMode="decimal" value={form.lng} onChange={e => setForm({ ...form, lng: e.target.value })} placeholder="77.3261" /></label>
+        <label className="field" style={{ gridColumn: "1 / -1" }}>
+          <span>Serviceable pincodes (home collection){pincodeCount(form.pincodes) ? ` · ${pincodeCount(form.pincodes)}` : ""}</span>
+          <textarea rows={3} value={form.pincodes} onChange={e => setForm({ ...form, pincodes: e.target.value })} placeholder="201301, 201303, 201304 (comma, space or one per line). Leave empty for lab visits only." />
+        </label>
       </div>
-      <div className="builder-actions"><Button variant="default" onClick={() => void addLab()}>Save lab</Button><Button variant="outline" onClick={() => setForm(null)}>Cancel</Button></div>
+      <div className="builder-actions"><Button variant="default" onClick={() => void saveLab()}>Save lab</Button><Button variant="outline" onClick={() => setForm(null)}>Cancel</Button></div>
     </section>}
     {error && <div className="access-message error"><X size={16} />{error}</div>}
     {notice && <div className="access-message success"><CheckCircle2 size={16} />{notice}</div>}
@@ -154,8 +196,12 @@ export function AdminLabsUsers({ me }: { me: PortalUser }) {
         <WorkspaceTag workspace={l.workspace} />
         <CreatedBy creator={l.creator} />
         <small>{l.users ?? 0} user(s) · {l.openCases ?? 0} open case(s){l.unseen ? ` · ${l.unseen} new update(s)` : ""}</small>
+        {(l.address || l.serviceablePincodes?.length) ? <small>{l.address || "No address"}{l.serviceablePincodes?.length ? ` · ${l.serviceablePincodes.length} pincode(s)` : ""}</small> : null}
         <span className={`access-status ${l.active ? "active" : "revoked"}`}>{l.active ? "active" : "paused"}</span>
-        <Button variant="outline" size="sm" onClick={e => { e.stopPropagation(); void toggle(l); }}>{l.active ? "Pause" : "Resume"}</Button>
+        <div style={{ display: "flex", gap: 6 }}>
+          <Button variant="outline" size="sm" onClick={e => { e.stopPropagation(); setError(""); setNotice(""); setForm(labToForm(l)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</Button>
+          <Button variant="outline" size="sm" onClick={e => { e.stopPropagation(); void toggle(l); }}>{l.active ? "Pause" : "Resume"}</Button>
+        </div>
       </div>)}
     </div>
     <TeamPanel me={me} lab={lab} />

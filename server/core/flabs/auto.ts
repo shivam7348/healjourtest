@@ -9,6 +9,7 @@ import { recordAudit } from "../identity.js";
 import { PARTY_REQUIRED_HINT, type FlabsConfig } from "./client.js";
 import { syncFlabsCatalog } from "./sink.js";
 import { checkAgainstSettings, emptyPrebookingSettings, preBookingSchema, sendPreBooking } from "./prebooking.js";
+import { flabsReferralIds } from "./referrals.js";
 
 const SYNC_MAX_AGE_MS = 30 * 60 * 1000;
 const RETRY_AFTER_ERROR_MS = 5 * 60 * 1000;
@@ -112,6 +113,8 @@ export async function autoPrebook(config: FlabsConfig, booking: AutoPrebookInput
   };
   if (!booking.gender) return skip("Gender is missing; Flabs needs it for a pre-booking.");
   if (!settings.defaultLeadSource) return skip("No default lead source in Pre-booking setup.");
+  // Doctor/hospital IDs are passed on when Flabs lists them for this branch, or when saved in Pre-booking setup.
+  const flabs = booking.doctor || booking.hospital ? await flabsReferralIds(config) : { doctors: new Set<string>(), hospitals: new Set<string>() };
 
   const parsed = preBookingSchema.safeParse({
     connectionId: config.id,
@@ -123,15 +126,15 @@ export async function autoPrebook(config: FlabsConfig, booking: AutoPrebookInput
     gender: booking.gender,
     age: Math.floor(booking.age),
     age_type: booking.age_type,
-    doctor: booking.doctor && settings.doctors.some(d => d.flabsId === booking.doctor) ? booking.doctor : undefined,
-    hospital: booking.hospital && settings.hospitals.some(h => h.flabsId === booking.hospital) ? booking.hospital : undefined,
+    doctor: booking.doctor && (flabs.doctors.has(booking.doctor) || settings.doctors.some(d => d.flabsId === booking.doctor)) ? booking.doctor : undefined,
+    hospital: booking.hospital && (flabs.hospitals.has(booking.hospital) || settings.hospitals.some(h => h.flabsId === booking.hospital)) ? booking.hospital : undefined,
     tests: booking.tests,
     packages: booking.packages,
     unmappedTests: booking.unmappedTests,
     unmappedPackages: booking.unmappedPackages
   });
   if (!parsed.success) return skip(parsed.error.issues.map(i => i.message).join(" "));
-  const settingErrors = checkAgainstSettings(parsed.data, settings);
+  const settingErrors = checkAgainstSettings(parsed.data, settings, flabs);
   if (settingErrors.length) return skip(settingErrors.join(" "));
 
   await ensureCatalogSynced(config);

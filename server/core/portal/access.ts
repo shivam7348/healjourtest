@@ -64,9 +64,20 @@ export function rolePages(role: AdminRole, permissions = rolePermissions(role)):
 
 export const isSuperAdmin = (u: PortalUser | null | undefined) => Boolean(u && u.role === "healjour_admin" && u.isSuperAdmin);
 
+/**
+ * The built-in Full access role, with a Super Admin's edits when there are any (saved under the same id).
+ * Admins without a role use it, so editing it changes their access too. Deleting the saved edit restores the default.
+ */
+export async function fullAccessRole(saved?: AdminRole | null): Promise<AdminRole> {
+  const doc = saved === undefined ? await getStore().docGet<AdminRole>(ROLES_COLLECTION, FULL_ACCESS.id) : saved;
+  return doc ? { ...doc, id: FULL_ACCESS.id, permissions: rolePermissions(doc), builtIn: true } : FULL_ACCESS;
+}
+
 export async function listAdminRoles(): Promise<AdminRole[]> {
-  const custom = await getStore().docList<AdminRole>(ROLES_COLLECTION);
-  return [FULL_ACCESS, ...custom.map(r => ({ ...r, permissions: rolePermissions(r) })).sort((a, b) => a.name.localeCompare(b.name))];
+  const all = await getStore().docList<AdminRole>(ROLES_COLLECTION);
+  const full = await fullAccessRole(all.find(r => r.id === FULL_ACCESS.id) ?? null);
+  const custom = all.filter(r => r.id !== FULL_ACCESS.id);
+  return [full, ...custom.map(r => ({ ...r, permissions: rolePermissions(r) })).sort((a, b) => a.name.localeCompare(b.name))];
 }
 
 /** A workspace-scoped admin works inside tenants only: platform-wide pages are never theirs, whatever the role says. */
@@ -75,8 +86,10 @@ export const isWorkspaceScoped = (u: PortalUser) => u.role === "healjour_admin" 
 export async function allowedAdminAccess(u: PortalUser): Promise<{ permissions: PermissionId[]; pages: PageId[] }> {
   if (u.role !== "healjour_admin" || isSuperAdmin(u)) return { permissions: ALL_PERMISSIONS, pages: ALL_PAGES };
   let access: { permissions: PermissionId[]; pages: PageId[] };
-  if (!u.adminRoleId || u.adminRoleId === FULL_ACCESS.id) access = { permissions: ALL_PERMISSIONS, pages: ALL_PAGES };
-  else {
+  if (!u.adminRoleId || u.adminRoleId === FULL_ACCESS.id) {
+    const full = await fullAccessRole();
+    access = full === FULL_ACCESS ? { permissions: ALL_PERMISSIONS, pages: ALL_PAGES } : { permissions: full.permissions, pages: rolePages(full, full.permissions) };
+  } else {
     const role = await getStore().docGet<AdminRole>(ROLES_COLLECTION, u.adminRoleId);
     if (!role) return { permissions: [], pages: [] };
     const permissions = rolePermissions(role);

@@ -90,9 +90,229 @@ html.dark .job-ok{color:#86efac}html.dark .job-bad{color:#fca5a5}
 .job-toggle{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:#475569;font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:0}
 html.dark .job-toggle{color:#aab4c6}
 
+/* Flabs account → corporate picker in the mapping screen */
+.mapping-corporate{display:grid;gap:6px;margin:4px 0 14px;padding:12px;border:1px solid #dbe4ff;border-radius:10px;background:#f5f8ff}
+html.dark .mapping-corporate{border-color:#263252;background:#121a2e}
+.mapping-corporate select{max-width:420px}
+.mapping-corporate small{color:#64748b}
+html.dark .mapping-corporate small{color:#94a3b8}
+
+/* Flabs account → mapping: Tests / Packages tabs */
+.mapping-tabs{display:flex;gap:4px;border-bottom:1px solid #e3e9f2;margin:4px 0 12px}
+html.dark .mapping-tabs{border-bottom-color:#2a3243}
+.mapping-tabs button{border:0;background:none;padding:8px 12px;font:inherit;font-size:13.5px;font-weight:600;color:#64748b;border-bottom:2px solid transparent;cursor:pointer}
+.mapping-tabs button.on{color:#2d5cf2;border-bottom-color:#2d5cf2}
+html.dark .mapping-tabs button{color:#94a3b8}
+html.dark .mapping-tabs button.on{color:#8aa4ff;border-bottom-color:#8aa4ff}
+.pkg-tests{display:block;margin-top:4px;color:#64748b;font-size:12px;line-height:1.45;max-width:520px}
+
+/* Booking form → switch or add the Flabs account */
+.flabs-add-account{margin:10px 0 14px;padding:12px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;display:grid;gap:10px}
+html.dark .flabs-add-account{border-color:#334155;background:#121826}
+.flabs-add-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+/* Booking form → account dropdown with an Edit button beside it */
+.account-pick{display:flex;gap:8px;align-items:center}
+.account-pick select{flex:1;min-width:0}
+.account-pick button{flex:none;height:auto;align-self:stretch}
+/* Booking form → searchable branch picker */
+.branch-select{position:relative}
+.branch-select-btn{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:8px 10px;cursor:pointer;font:inherit;color:inherit}
+.branch-select-btn span{display:grid;min-width:0}
+.branch-select-btn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.branch-select-btn small{color:#64748b;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.branch-select-pop{position:absolute;z-index:40;left:0;right:0;top:calc(100% + 4px);background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 14px 36px rgba(15,23,42,.16);padding:8px;min-width:260px}
+.branch-select-pop input{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font:inherit;margin-bottom:6px}
+.branch-select-pop ul{list-style:none;margin:0;padding:0;max-height:300px;overflow-y:auto}
+.branch-select-pop li.muted{padding:8px;font-size:13px}
+.branch-select-pop li button{width:100%;text-align:left;display:grid;gap:1px;border:0;background:none;border-radius:8px;padding:7px 9px;cursor:pointer;font:inherit;color:inherit}
+.branch-select-pop li button:hover{background:#f1f5f9}
+.branch-select-pop li button.on{background:#eef2ff}
+.branch-select-pop li b{font-size:13.5px;font-weight:600;display:flex;gap:6px;align-items:center}
+.branch-select-pop li em{font-style:normal;font-size:10.5px;font-weight:600;color:#2563eb;background:#eff6ff;border-radius:999px;padding:1px 7px}
+.branch-select-pop li small{font-size:11.5px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.dark .branch-select-btn,html.dark .branch-select-pop,html.dark .branch-select-pop input{background:#0f1522;border-color:#334155;color:#e2e8f0}
+html.dark .branch-select-pop li button:hover{background:#1e293b}
+html.dark .branch-select-pop li button.on{background:#1e2a4a}
+html.dark .branch-select-pop li em{background:#172554;color:#93c5fd}
+/* Booking form → branch address and pincode coverage */
+.branch-name{display:grid;gap:2px}
+.branch-cover{display:grid;gap:8px;font-size:13px;grid-column:1/-1}
+.branch-cover p{margin:0}
+.branch-addr{display:flex;gap:6px;align-items:flex-start;color:#475569}
+.branch-addr svg{flex:none;margin-top:2px}
+.branch-links{display:flex;flex-wrap:wrap;gap:6px 12px;color:#64748b}
+.branch-links a,.branch-links button{color:#2563eb;background:none;border:0;padding:0;cursor:pointer;font:inherit;text-decoration:none}
+.branch-links a:hover,.branch-links button:hover{text-decoration:underline}
+.branch-pins{display:flex;flex-wrap:wrap;gap:4px;max-height:120px;overflow-y:auto}
+.branch-pins code{font-size:12px;padding:2px 6px;border-radius:6px;background:#f1f5f9}
+.branch-pin-status{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:10px;line-height:1.45}
+.branch-pin-status svg{flex:none;margin-top:2px}
+.branch-pin-status.ok{background:#ecfdf5;color:#065f46}
+.branch-pin-status.warn{background:#fffbeb;color:#92400e}
+.branch-switch{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.branch-switch button{text-align:left;border:1px solid #fcd34d;background:#fff;color:#92400e;border-radius:8px;padding:5px 8px;cursor:pointer;font:inherit}
+.branch-switch button:hover{background:#fef3c7}
+html.dark .branch-addr{color:#cbd5e1}
+html.dark .branch-links{color:#94a3b8}
+html.dark .branch-links a,html.dark .branch-links button{color:#60a5fa}
+html.dark .branch-pins code{background:#1e293b}
+html.dark .branch-pin-status.ok{background:#052e22;color:#6ee7b7}
+html.dark .branch-pin-status.warn{background:#2a1d05;color:#fcd34d}
+html.dark .branch-switch button{background:#121826;border-color:#78350f;color:#fcd34d}
+html.dark .branch-switch button:hover{background:#2a1d05}
+.flabs-modal-backdrop{position:fixed;inset:0;z-index:100;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;overflow-y:auto}
+.flabs-modal{width:100%;max-width:680px;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(15,23,42,.25);display:flex;flex-direction:column;max-height:88vh}
+.flabs-modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 14px;border-bottom:1px solid #e2e8f0}
+.flabs-modal-head b{display:block;font-size:17px}
+.flabs-modal-head small{display:block;margin-top:3px;color:#64748b;font-size:13px}
+.flabs-modal-close{border:0;background:transparent;border-radius:8px;padding:6px;cursor:pointer;color:#64748b;display:grid;place-items:center}
+.flabs-modal-close:hover{background:#f1f5f9;color:#0f172a}
+.flabs-modal-body{padding:16px 20px 20px;overflow-y:auto}
+html.dark .flabs-modal{background:#0f1522;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+html.dark .flabs-modal-head{border-color:#1f2937}
+html.dark .flabs-modal-head small{color:#94a3b8}
+html.dark .flabs-modal-close{color:#94a3b8}
+html.dark .flabs-modal-close:hover{background:#1e293b;color:#e2e8f0}
+
+/* Booking form → Flabs packages of the account */
+.flabs-pkg-pick{margin-top:14px;padding:12px;border:1px solid #dbe4ff;border-radius:10px;background:#f8faff;display:grid;gap:8px}
+html.dark .flabs-pkg-pick{border-color:#263252;background:#121a2e}
+.flabs-pkg-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.flabs-pkg-head small{color:#64748b;font-size:12px}
+.flabs-pkg-search{max-width:420px}
+.flabs-pkg-list{display:grid;gap:6px;max-height:300px;overflow:auto}
+.flabs-pkg-item{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid #e3e9f2;border-radius:8px;background:#fff;cursor:pointer}
+.flabs-pkg-item.on{border-color:#2d5cf2;background:#f0f4ff}
+.flabs-pkg-item b{display:block;font-size:13.5px}
+.flabs-pkg-item small{color:#64748b;font-size:12px}
+html.dark .flabs-pkg-item{background:#171c28;border-color:#2a3243}
+html.dark .flabs-pkg-item.on{background:#1a2442;border-color:#8aa4ff}
+
+/* Booking form → add a corporate client inline */
+.corp-add-btn{margin-top:6px}
+.corp-add{margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:10px;display:grid;gap:10px;background:#f8fafc}
+html.dark .corp-add{border-color:#334155;background:#121826}
+.corp-add .field{gap:4px}
+.corp-add-actions{display:flex;gap:8px}
+
+/* Flabs referral doctor / hospital picker */
+.ref-pick{display:grid;gap:6px}
+.ref-pick-bar{display:flex;gap:6px;align-items:center}
+.ref-pick-bar input{flex:1;min-width:0}
+.ref-pick-reload{display:inline-grid;place-items:center;width:32px;height:32px;border:1px solid #dce3ec;border-radius:8px;background:#fff;color:#475569;cursor:pointer;flex-shrink:0}
+.ref-pick-list{display:grid;gap:2px;max-height:220px;overflow:auto;border:1px solid #e3e9f2;border-radius:8px;padding:4px;background:#fff}
+.ref-pick-item{text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;font:inherit;font-size:13px;cursor:pointer;color:inherit}
+.ref-pick-item:hover,.ref-pick-item[aria-selected=true]{background:#f0f4ff}
+.ref-pick-chosen{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid #2d5cf2;border-radius:8px;background:#f5f8ff}
+.ref-pick-chosen span{display:grid;gap:1px;min-width:0}
+.ref-pick-chosen b{font-size:13.5px}
+.ref-pick-chosen small{color:#64748b;font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+.ref-pick-clear{border:0;background:none;color:#64748b;cursor:pointer;display:inline-grid;place-items:center;padding:2px}
+.ref-pick-error{color:#b45309;font-size:12px}
+.ref-pick-add{justify-self:start;display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:#2d5cf2;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+html.dark .ref-pick-reload,html.dark .ref-pick-list{background:#151a26;border-color:#2a3243;color:#cbd5e1}
+html.dark .ref-pick-item:hover,html.dark .ref-pick-item[aria-selected=true]{background:#1a2442}
+html.dark .ref-pick-chosen{background:#121a2e;border-color:#8aa4ff}
+html.dark .ref-pick-error{color:#fcd34d}
+html.dark .ref-pick-add{color:#8aa4ff}
+
 /* Theme button */
 .theme-toggle{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff22;background:#ffffff0f;color:#cbd5e1;cursor:pointer}
 .theme-toggle:hover{background:#ffffff1f;color:#fff}
 .theme-toggle.on-light{border-color:#e3e8f0;background:#fff;color:#475569}
 .theme-toggle.on-light:hover{background:#f1f5f9;color:#0f172a}
 html.dark .theme-toggle.on-light{border-color:#2a3243;background:#171c28;color:#cbd5e1}
+
+/* Results → one row per report, expandable to its values */
+.fres-grouped .fres-report{cursor:pointer}
+.fres-grouped .fres-report:hover td{background:#f8fafc}
+.fres-grouped .fres-report.open td{background:#f5f8ff}
+.fres-caret{width:28px;color:#64748b}
+.fres-tests{display:flex;flex-wrap:wrap;gap:4px;max-width:340px}
+.fres-test-chip{font-size:12px;background:#eef2ff;color:#3730a3;border-radius:999px;padding:2px 8px}
+.fres-count-pill{display:inline-block;font-weight:700;font-size:12.5px;background:#ecfdf5;color:#047857;border-radius:999px;padding:2px 9px}
+.fres-detail>td{background:#fbfcfe;padding:10px 12px 16px}
+.fres-detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.fres-detail-test{border:1px solid #e2e8f0;border-radius:10px;background:#fff;overflow:hidden}
+.fres-detail-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0}
+.fres-detail-head small{color:#64748b;font-size:11.5px}
+.fres-detail-test table{width:100%;border-collapse:collapse;font-size:13px}
+.fres-detail-test td{padding:6px 12px;border-bottom:1px solid #f1f5f9}
+.fres-detail-test td:last-child{text-align:right}
+.fres-detail-test tr.hit td{background:#fef9c3}
+html.dark .fres-grouped .fres-report:hover td{background:#141c2c}
+html.dark .fres-grouped .fres-report.open td{background:#16203a}
+html.dark .fres-test-chip{background:#1e2a4a;color:#c7d2fe}
+html.dark .fres-count-pill{background:#052e22;color:#6ee7b7}
+html.dark .fres-detail>td{background:#0c111c}
+html.dark .fres-detail-test{background:#0f1522;border-color:#1f2937}
+html.dark .fres-detail-head{background:#121826;border-color:#1f2937}
+html.dark .fres-detail-test td{border-color:#1a2232}
+html.dark .fres-detail-test tr.hit td{background:#3a3305}
+
+/* Super Admin → roles */
+.su-fixed{color:#64748b;font-size:12px;white-space:nowrap}
+.su-warn{font-size:13px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:8px 12px;margin:6px 0}
+html.dark .su-warn{color:#fcd34d;background:#2a1d05;border-color:#78350f}
+
+/* Booking form → Account box: one column, branch details in one card */
+.acct-stack{display:grid;gap:16px}
+.acct-stack>.field{display:grid;gap:6px;min-width:0}
+.acct-stack .account-pick select{min-width:0;width:100%}
+.acct-stack .account-pick button{width:40px;padding:0;justify-content:center}
+.branch-card{border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc;padding:14px 16px;display:grid;gap:12px;min-width:0}
+.branch-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.branch-card-name{display:grid;gap:2px;min-width:0}
+.branch-card-name small,.branch-card-rows small{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#64748b}
+.branch-card-name b{font-size:16px;line-height:1.25}
+.branch-card-name code{font-size:11.5px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;padding:0}
+.branch-phase{flex:none;font-size:12px;font-weight:600;border-radius:999px;padding:3px 10px;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe}
+.branch-phase.lead{background:#fff7ed;color:#9a3412;border-color:#fed7aa}
+.branch-card-info{display:grid;gap:5px;font-size:13px;color:#334155}
+.branch-card-info span{display:flex;gap:7px;align-items:flex-start}
+.branch-card-info svg{flex:none;margin-top:2px;color:#64748b}
+.branch-card-info a{font-size:13px;color:#2563eb;text-decoration:none}
+.branch-card-rows{display:grid;grid-template-columns:1fr 1fr;gap:10px;border-top:1px solid #e2e8f0;padding-top:10px}
+.branch-card-rows>div{display:grid;gap:3px;min-width:0;font-size:13px}
+.branch-card-rows code{font-size:12px;word-break:break-all}
+.branch-link{background:none;border:0;padding:0;color:#2563eb;font:inherit;cursor:pointer;text-align:left}
+.branch-note{margin:0;font-size:12.5px;line-height:1.45}
+html.dark .branch-card{background:#0f1522;border-color:#1f2937}
+html.dark .branch-card-info{color:#cbd5e1}
+html.dark .branch-card-rows{border-color:#1f2937}
+html.dark .branch-phase{background:#1e2a4a;color:#c7d2fe;border-color:#3730a3}
+html.dark .branch-phase.lead{background:#2a1606;color:#fdba74;border-color:#9a3412}
+html.dark .branch-card-info a,html.dark .branch-link{color:#60a5fa}
+
+/* Booking form → Razorpay pay first, then book */
+.pay-first-opt .sa-check{display:flex;gap:10px;align-items:flex-start;border:1px solid #c7d2fe;background:#eef2ff;border-radius:12px;padding:10px 12px;cursor:pointer}
+.pay-first-opt .sa-check input{margin-top:3px}
+.pay-first-opt small{display:block;color:#475569;font-size:12.5px;margin-top:3px;line-height:1.45}
+.pay-first{border:1px solid #c7d2fe;background:#f8faff;border-radius:16px;padding:16px 18px;margin:14px 0;display:grid;gap:12px}
+.pay-first.booked{border-color:#bbf7d0;background:#f6fef9}
+.pay-first.failed{border-color:#fecaca;background:#fffafa}
+.pay-first-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.pay-first-head b{display:block;font-size:16px}.pay-first-head small{color:#64748b;font-size:13px}
+.pay-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;counter-reset:s}
+.pay-steps li{counter-increment:s;font-size:13px;color:#64748b;display:flex;gap:8px;align-items:center}
+.pay-steps li::before{content:counter(s);flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:#e2e8f0;color:#475569}
+.pay-steps li.on{color:#1e3a8a;font-weight:600}.pay-steps li.on::before{background:#2563eb;color:#fff}
+.pay-steps li.done{color:#166534}.pay-steps li.done::before{content:"✓";background:#16a34a;color:#fff}
+.pay-link{display:flex;gap:8px;align-items:center}
+.pay-link input{flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font:inherit;font-size:13px;background:#fff}
+.pay-open{font-size:13px;color:#2563eb;text-decoration:none}
+.pay-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pay-actions small{flex-basis:100%;color:#64748b;font-size:12.5px}
+.pay-note{margin:0;font-size:12.5px;color:#475569}
+html.dark .pay-first-opt .sa-check{background:#16203a;border-color:#3730a3}
+html.dark .pay-first-opt small{color:#94a3b8}
+html.dark .pay-first{background:#0f1522;border-color:#3730a3}
+html.dark .pay-first.booked{background:#06201a;border-color:#166534}
+html.dark .pay-first.failed{background:#2a0e0e;border-color:#7f1d1d}
+html.dark .pay-steps li::before{background:#1f2937;color:#cbd5e1}
+html.dark .pay-steps li.on{color:#93c5fd}
+html.dark .pay-steps li.done{color:#86efac}
+html.dark .pay-link input{background:#0b1220;border-color:#334155;color:#e2e8f0}
+html.dark .pay-note,html.dark .pay-actions small{color:#94a3b8}
+.pay-steps li.bad{color:#b91c1c;font-weight:600}.pay-steps li.bad::before{content:"!";background:#dc2626;color:#fff}
+html.dark .pay-steps li.bad{color:#fca5a5}

@@ -76,7 +76,11 @@ export const emptyPrebookingSettings = (connectionId: string): FlabsPrebookingSe
  * Checks a pre-booking against the account's setup: once a list is filled in, only its values are allowed,
  * so a typo never reaches Flabs. Empty lists allow any value (lead source) or none (doctor, hospital).
  */
-export function checkAgainstSettings(input: PreBookingInput, settings: FlabsPrebookingSettings): string[] {
+export function checkAgainstSettings(
+  input: PreBookingInput,
+  settings: FlabsPrebookingSettings,
+  flabs: { doctors: Set<string>; hospitals: Set<string> } = { doctors: new Set(), hospitals: new Set() }
+): string[] {
   const errors: string[] = [];
   if (settings.leadSources.length && !settings.leadSources.includes(input.lead_source)) {
     errors.push(`Lead source must be one of: ${settings.leadSources.join(", ")}.`);
@@ -84,11 +88,12 @@ export function checkAgainstSettings(input: PreBookingInput, settings: FlabsPreb
   if (input.rate_list_type && settings.rateListTypes.length && !settings.rateListTypes.includes(input.rate_list_type)) {
     errors.push(`Rate list type must be one of: ${settings.rateListTypes.join(", ")}.`);
   }
-  if (input.doctor && !settings.doctors.some(d => d.flabsId === input.doctor)) {
-    errors.push("Choose the referring doctor from the mapped list (Pre-booking setup).");
+  // A doctor/hospital is accepted when it is in this lab's saved list or in Flabs' own list for the branch.
+  if (input.doctor && !flabs.doctors.has(input.doctor) && !settings.doctors.some(d => d.flabsId === input.doctor)) {
+    errors.push("Choose the referring doctor from the Flabs list or the saved list (Pre-booking setup).");
   }
-  if (input.hospital && !settings.hospitals.some(h => h.flabsId === input.hospital)) {
-    errors.push("Choose the referring hospital from the mapped list (Pre-booking setup).");
+  if (input.hospital && !flabs.hospitals.has(input.hospital) && !settings.hospitals.some(h => h.flabsId === input.hospital)) {
+    errors.push("Choose the referring hospital from the Flabs list or the saved list (Pre-booking setup).");
   }
   return errors;
 }

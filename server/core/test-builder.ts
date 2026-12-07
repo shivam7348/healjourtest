@@ -15,7 +15,7 @@ let client: Anthropic | null = null;
 const getClient = () => (client ??= new Anthropic());
 
 /** One structured call: Claude's answer must match `schema`. Throws on refusal or unreadable output. */
-async function askJson<T>(system: string, user: string, schema: Record<string, unknown>): Promise<T> {
+export async function askJson<T>(system: string, user: string, schema: Record<string, unknown>): Promise<T> {
   const response = await getClient().beta.messages.create({
     model: MODEL,
     max_tokens: 16000,
@@ -33,7 +33,7 @@ async function askJson<T>(system: string, user: string, schema: Record<string, u
   return JSON.parse(text.text) as T;
 }
 
-const aiError = (error: unknown) => {
+export const aiError = (error: unknown) => {
   if (error instanceof Anthropic.AuthenticationError) return "The Claude API key is not valid.";
   if (error instanceof Anthropic.RateLimitError) return "Claude is rate limited right now. Try again in a minute.";
   if (error instanceof Anthropic.APIError) return `Claude API error ${error.status ?? ""}: ${error.message}`.trim();

@@ -1,0 +1,346 @@
+// Plain-language notes for common lab parameters and tests, used by the smart report.
+// General patient education only: it never decides a flag (ranges do) and never diagnoses.
+
+export type ParamInfo = {
+  key: string;
+  title: string;            // display name
+  system: string;           // body system, for grouping and icons
+  about: string;            // what it measures
+  low?: { reasons: string; impact: string };
+  high?: { reasons: string; impact: string };
+};
+
+export type TestInfo = { system: string; about: string };
+
+const P = (key: string, title: string, system: string, aliases: string[], about: string,
+  low?: [string, string], high?: [string, string]): ParamInfo & { aliases: string[] } => ({
+  key, title, system, about, aliases,
+  low: low && { reasons: low[0], impact: low[1] },
+  high: high && { reasons: high[0], impact: high[1] }
+});
+
+const PARAMS: Array<ParamInfo & { aliases: string[] }> = [
+  // ---- Blood count ----
+  P("hb", "Haemoglobin", "blood", ["haemoglobin", "hemoglobin", "hb", "hgb"],
+    "The protein in red blood cells that carries oxygen to every part of the body.",
+    ["Low iron, vitamin B12 or folate, blood loss (including heavy periods), long-term illness, or pregnancy.", "Tiredness, weakness, breathlessness on effort, pale skin, dizziness or headaches."],
+    ["Dehydration, smoking, living at high altitude, long-term lung or heart conditions.", "Thicker blood; usually no symptoms, but your doctor may look for the cause."]),
+  P("rbc", "Total RBC count", "blood", ["totalrbc", "rbccount", "rbc", "redbloodcell", "erythrocytecount"],
+    "The number of red blood cells, which carry oxygen.",
+    ["Iron, B12 or folate deficiency, blood loss, or long-term illness.", "Low energy, breathlessness and pale skin, similar to low haemoglobin."],
+    ["Dehydration, smoking, thalassaemia trait (with small cells), or lung conditions.", "Often no symptoms; read together with haemoglobin and MCV."]),
+  P("hct", "Haematocrit (PCV)", "blood", ["hematocrit", "haematocrit", "hct", "pcv", "packedcellvolume"],
+    "The share of the blood made up of red cells.",
+    ["Anaemia from low iron, B12 or folate, or blood loss.", "Tiredness and breathlessness, like low haemoglobin."],
+    ["Dehydration or conditions that raise red cell production.", "Usually no symptoms; drinking enough water often corrects mild rises."]),
+  P("mcv", "MCV (mean cell volume)", "blood", ["mcv", "meancorpuscularvolume", "meancellvolume"],
+    "The average size of red blood cells.",
+    ["Iron deficiency or thalassaemia trait (small red cells).", "If due to low iron: tiredness, weakness, breathlessness and pale skin."],
+    ["Low vitamin B12 or folate, alcohol use, thyroid or liver conditions.", "May come with tiredness, tingling in hands or feet, or poor concentration."]),
+  P("mch", "MCH", "blood", ["mch", "meancorpuscularhemoglobin", "meancorpuscularhaemoglobin"],
+    "The average amount of haemoglobin in each red cell.",
+    ["Usually iron deficiency or thalassaemia trait.", "Red cells carry less oxygen: tiredness and low stamina."],
+    ["Often seen with large red cells (low B12 or folate).", "Read with MCV; your doctor may check B12 and folate."]),
+  P("mchc", "MCHC", "blood", ["mchc", "meancorpuscularhemoglobinconcentration"],
+    "How concentrated the haemoglobin is inside red cells.",
+    ["Iron deficiency anaemia.", "Usually reflects the same picture as low MCV and MCH."],
+    ["Uncommon; can follow a sample handling issue or certain inherited red cell conditions.", "Your doctor may repeat the test before acting on it."]),
+  P("rdw", "RDW (red cell distribution width)", "blood", ["rdw", "rdwcv", "rdwsd", "redcelldistributionwidth"],
+    "How much red blood cells vary in size.",
+    undefined,
+    ["Iron, B12 or folate deficiency, recent blood loss, or a mix of causes.", "No symptoms of its own; it helps your doctor find the type of anaemia."]),
+  P("wbc", "Total WBC count", "immunity", ["totalwbc", "wbc", "whitebloodcell", "totalleucocyte", "tlc", "leukocyte", "leucocyte"],
+    "White blood cells fight infection; this is their total number.",
+    ["Viral infections, some medicines, vitamin deficiency, or bone marrow conditions.", "Lower resistance to infections; usually rechecked after a few weeks."],
+    ["Infection, inflammation, stress, smoking, steroid medicines, or blood disorders.", "Often a sign the body is fighting something; symptoms depend on the cause."]),
+  P("neut", "Neutrophils", "immunity", ["neutrophil", "polymorph"],
+    "The main white cells that fight bacterial infections.",
+    ["Viral infections, some medicines, low B12 or folate.", "Higher chance of bacterial infections if very low."],
+    ["Bacterial infection, inflammation, stress, steroid medicines.", "Reflects the body responding to an infection or stress."]),
+  P("lymph", "Lymphocytes", "immunity", ["lymphocyte"],
+    "White cells that fight viruses and make antibodies.",
+    ["Stress, steroid medicines, some infections, or immune conditions.", "Usually temporary; your doctor may repeat the test."],
+    ["Viral infections (common), or long-term infections.", "Often part of recovery from a recent viral illness."]),
+  P("eos", "Eosinophils", "immunity", ["eosinophil"],
+    "White cells involved in allergies and fighting parasites.",
+    undefined,
+    ["Allergies, asthma, skin conditions, or worm infections.", "May come with itching, sneezing or wheeze; treating the cause brings it down."]),
+  P("mono", "Monocytes", "immunity", ["monocyte"],
+    "White cells that clear germs and damaged cells.",
+    ["Usually not significant on its own; can follow steroid use.", "Rarely causes symptoms by itself."],
+    ["Recovery from infection, long-term infection or inflammation.", "Read with the other white cells; your doctor may repeat it."]),
+  P("baso", "Basophils", "immunity", ["basophil"],
+    "A small group of white cells involved in allergic reactions.",
+    undefined,
+    ["Allergic reactions, inflammation, or rarely blood disorders.", "Small rises are usually not significant."]),
+  P("plt", "Platelet count", "blood", ["platelet", "plt", "thrombocyte"],
+    "Platelets help the blood clot and stop bleeding.",
+    ["Viral infections (such as dengue), some medicines, liver conditions, or immune causes.", "Easy bruising, bleeding gums or nosebleeds when very low."],
+    ["Recent infection or inflammation, iron deficiency, or after blood loss.", "Usually no symptoms; very high counts need a doctor's review."]),
+  P("mpv", "MPV (mean platelet volume)", "blood", ["mpv", "meanplateletvolume"],
+    "The average size of platelets.",
+    ["Can be seen with low platelet production.", "Read with the platelet count; rarely matters on its own."],
+    ["Young platelets after the body makes more of them.", "Read with the platelet count; rarely matters on its own."]),
+  P("pdw", "PDW", "blood", ["pdw", "plateletdistributionwidth"], "How much platelets vary in size."),
+  P("pct", "Plateletcrit (PCT)", "blood", ["plateletcrit", "platelethaematocrit", "platelethematocrit"], "The share of blood volume taken up by platelets."),
+  P("retic", "Reticulocyte count", "blood", ["reticulocyte", "retic"],
+    "Young red blood cells just released from the bone marrow; shows how fast new red cells are being made.",
+    ["Iron, B12 or folate deficiency, or reduced bone marrow activity.", "The body is not replacing red cells quickly; read with haemoglobin."],
+    ["Recovery after blood loss or treatment of anaemia, or faster red cell breakdown.", "Often a sign the marrow is making more red cells; read with haemoglobin."]),
+  P("esr", "ESR", "immunity", ["esr", "erythrocytesedimentation", "sedimentationrate"],
+    "A general marker of inflammation in the body.",
+    undefined,
+    ["Infection, inflammation, anaemia, pregnancy, older age, or autoimmune conditions.", "Not specific; your doctor reads it with your symptoms and other tests."]),
+  P("crp", "C-reactive protein (CRP)", "immunity", ["crp", "creactiveprotein", "hscrp"],
+    "A protein the liver makes during inflammation or infection.",
+    undefined,
+    ["Infection, injury, inflammation, or (for hs-CRP) higher heart risk.", "Signals active inflammation; the cause decides what to do."]),
+
+  // ---- Sugar ----
+  P("fbs", "Fasting blood sugar", "sugar", ["fastingglucose", "glucosefasting", "fbs", "fastingbloodsugar", "plasmaglucosefasting", "fastingplasmaglucose"],
+    "Blood sugar after 8–12 hours without food.",
+    ["Long fasting, some diabetes medicines, or intense exercise.", "Shakiness, sweating, hunger, confusion; eat something sugary and tell your doctor."],
+    ["Prediabetes or diabetes, stress, illness, or some medicines (such as steroids).", "Over time high sugar can affect the eyes, kidneys, nerves and heart."]),
+  P("ppbs", "Post-meal blood sugar", "sugar", ["ppbs", "postprandial", "pp", "glucosepp", "postmeal"],
+    "Blood sugar about 2 hours after a meal.",
+    undefined,
+    ["Prediabetes or diabetes, a large carbohydrate meal, or some medicines.", "Repeatedly high values raise long-term diabetes risk."]),
+  P("rbs", "Random blood sugar", "sugar", ["rbs", "randomglucose", "randombloodsugar", "glucoserandom"],
+    "Blood sugar at any time of day.",
+    ["Skipped meals or diabetes medicines.", "Shakiness, sweating or confusion when very low."],
+    ["Diabetes, a recent meal, stress or illness.", "Your doctor may confirm with fasting sugar or HbA1c."]),
+  P("hba1c", "HbA1c", "sugar", ["hba1c", "glycatedhemoglobin", "glycatedhaemoglobin", "glycosylated"],
+    "Average blood sugar over the last 2–3 months.",
+    undefined,
+    ["Prediabetes (5.7–6.4%) or diabetes (6.5% or above).", "Long-term high sugar strains the eyes, kidneys, nerves and heart; diet, activity and medicines help."]),
+  P("eag", "Estimated average glucose", "sugar", ["eag", "estimatedaverageglucose", "meanbloodglucose", "averageglucose"],
+    "HbA1c turned into an average sugar value in mg/dL."),
+
+  // ---- Lipids ----
+  P("chol", "Total cholesterol", "heart", ["totalcholesterol", "cholesteroltotal", "serumcholesterol", "cholesterol"],
+    "All the cholesterol carried in the blood.",
+    ["Overactive thyroid, poor nutrition, or liver conditions.", "Rarely causes symptoms on its own."],
+    ["Diet high in fried or processed food, low activity, family history, thyroid or kidney conditions.", "Raises the risk of blocked arteries, heart attack and stroke over time."]),
+  P("tg", "Triglycerides", "heart", ["triglyceride", "tg"],
+    "A type of fat in the blood that stores energy.",
+    undefined,
+    ["Sugary or starchy diet, alcohol, excess weight, diabetes, or thyroid conditions.", "Adds to heart risk; very high levels can inflame the pancreas."]),
+  P("hdl", "HDL cholesterol", "heart", ["hdl", "hdlcholesterol"],
+    "'Good' cholesterol that carries extra cholesterol away from the arteries.",
+    ["Low activity, smoking, excess weight, or a diet high in refined carbohydrates.", "Less protection for the heart; regular exercise helps raise it."],
+    ["Usually healthy.", "Higher HDL generally protects the heart."]),
+  P("ldl", "LDL cholesterol", "heart", ["ldl", "ldlcholesterol", "directldl"],
+    "'Bad' cholesterol that can build up in artery walls.",
+    undefined,
+    ["Diet high in saturated fat, low activity, family history, or thyroid conditions.", "Builds plaque in arteries over time, raising heart attack and stroke risk."]),
+  P("vldl", "VLDL cholesterol", "heart", ["vldl", "vldlcholesterol"],
+    "Carries triglycerides in the blood.",
+    undefined,
+    ["High triglycerides, sugary diet, alcohol, or diabetes.", "Adds to heart risk along with LDL."]),
+  P("nonhdl", "Non-HDL cholesterol", "heart", ["nonhdl", "nonhdlcholesterol"],
+    "All the cholesterol except the protective HDL.",
+    undefined,
+    ["Diet high in saturated fat or sugar, low activity, excess weight, or family history.", "Higher heart and stroke risk over time."]),
+  P("cholhdl", "Total cholesterol / HDL ratio", "heart", ["cholhdl", "cholesterolhdl", "tchdl", "totalcholesterolhdl"],
+    "Compares total cholesterol with protective HDL; lower is better.",
+    undefined,
+    ["High LDL or low HDL.", "Higher ratio means higher heart risk."]),
+  P("ldlhdl", "LDL / HDL ratio", "heart", ["ldlhdl"],
+    "Compares 'bad' with 'good' cholesterol; lower is better.",
+    undefined,
+    ["High LDL or low HDL.", "Higher ratio means higher heart risk."]),
+
+  // ---- Liver ----
+  P("tbil", "Total bilirubin", "liver", ["bilirubintotal", "totalbilirubin", "tbil", "serumbilirubin"],
+    "A yellow pigment made when old red cells break down and cleared by the liver.",
+    undefined,
+    ["Gilbert's syndrome (harmless), liver conditions, bile duct blockage, or faster red cell breakdown.", "High levels can cause yellow eyes or skin (jaundice) and dark urine."]),
+  P("dbil", "Direct bilirubin", "liver", ["bilirubindirect", "directbilirubin", "conjugated"],
+    "Bilirubin already processed by the liver.",
+    undefined,
+    ["Liver inflammation or blocked bile flow.", "Can cause jaundice, itching or pale stools."]),
+  P("ibil", "Indirect bilirubin", "liver", ["bilirubinindirect", "indirectbilirubin", "unconjugated"],
+    "Bilirubin not yet processed by the liver.",
+    undefined,
+    ["Gilbert's syndrome or faster red cell breakdown.", "Mild rises are often harmless; your doctor reads it with the other liver tests."]),
+  P("sgot", "AST (SGOT)", "liver", ["sgot", "ast", "aspartate"],
+    "An enzyme found in the liver, heart and muscles.",
+    undefined,
+    ["Liver stress (fatty liver, alcohol, medicines, hepatitis) or recent hard exercise or muscle injury.", "Usually no symptoms; points to liver or muscle strain."]),
+  P("sgpt", "ALT (SGPT)", "liver", ["sgpt", "alt", "alanine"],
+    "An enzyme found mainly in the liver.",
+    undefined,
+    ["Fatty liver, alcohol, some medicines, or hepatitis.", "Usually no symptoms early on; weight loss and less alcohol often help."]),
+  P("alp", "Alkaline phosphatase", "liver", ["alkalinephosphatase", "alp"],
+    "An enzyme from the liver, bile ducts and bones.",
+    ["Low zinc or magnesium, or poor nutrition.", "Rarely significant on its own."],
+    ["Bile duct blockage, liver conditions, bone growth or bone conditions, or pregnancy.", "Your doctor reads it with GGT and bilirubin."]),
+  P("ggt", "GGT", "liver", ["ggt", "gammagt", "gammaglutamyl"],
+    "A liver enzyme sensitive to alcohol and bile flow.",
+    undefined,
+    ["Alcohol, fatty liver, some medicines, or bile duct problems.", "An early sign of liver strain; cutting alcohol often lowers it."]),
+  P("tp", "Total protein", "liver", ["totalprotein", "proteintotal", "serumprotein"],
+    "All the protein in the blood (albumin plus globulin).",
+    ["Poor nutrition, liver or kidney conditions, or gut absorption problems.", "Can cause swelling of feet and tiredness when low."],
+    ["Dehydration, long-term inflammation or infection.", "Your doctor reads it with albumin and globulin."]),
+  P("alb", "Albumin", "liver", ["albumin"],
+    "The main blood protein, made by the liver; keeps fluid inside blood vessels.",
+    ["Poor nutrition, liver or kidney conditions, or long illness.", "Swelling of the feet or belly, tiredness, slow healing."],
+    ["Usually dehydration.", "Drinking enough water usually corrects it."]),
+  P("glob", "Globulin", "liver", ["globulin"],
+    "Proteins that include antibodies and carriers.",
+    ["Liver or kidney conditions, or immune deficiency.", "Lower defence against infections when very low."],
+    ["Infection, inflammation or long-term conditions that activate the immune system.", "Your doctor may check further if it stays high."]),
+  P("agr", "Albumin / globulin ratio", "liver", ["agratio", "albuminglobulin", "ag"],
+    "Compares albumin with globulin.",
+    ["High globulin or low albumin (inflammation, liver or kidney conditions).", "Read with the protein values."],
+    ["Usually not significant.", "Read with the protein values."]),
+
+  // ---- Kidney ----
+  P("urea", "Urea", "kidney", ["urea", "bloodurea", "serumurea"],
+    "A waste product from protein, cleared by the kidneys.",
+    ["Low protein diet, liver conditions, or pregnancy.", "Usually not significant on its own."],
+    ["Dehydration, high protein diet, kidney strain, or some medicines.", "Drink enough water; your doctor reads it with creatinine."]),
+  P("bun", "Blood urea nitrogen (BUN)", "kidney", ["bun", "bloodureanitrogen"],
+    "The nitrogen part of urea, a kidney marker.",
+    ["Low protein diet or liver conditions.", "Usually not significant on its own."],
+    ["Dehydration, kidney strain, or high protein intake.", "Read with creatinine."]),
+  P("creat", "Creatinine", "kidney", ["creatinine", "serumcreatinine"],
+    "A muscle waste product cleared by the kidneys; the main kidney filter marker.",
+    ["Low muscle mass, pregnancy, or low meat intake.", "Usually not significant."],
+    ["Kidney strain, dehydration, heavy exercise, high meat or creatine intake, or some medicines.", "Persistently high values need a doctor's review of kidney function."]),
+  P("egfr", "eGFR", "kidney", ["egfr", "gfr", "glomerular"],
+    "An estimate of how well the kidneys filter blood.",
+    ["Reduced kidney function, dehydration, or older age.", "Values below 60 for 3 months suggest chronic kidney disease."],
+    undefined),
+  P("ua", "Uric acid", "kidney", ["uricacid", "serumuricacid", "urate"],
+    "A waste product from breaking down purines in food.",
+    ["Usually not significant.", "Rarely causes symptoms."],
+    ["Red meat, seafood, alcohol (especially beer), sugary drinks, excess weight, or kidney strain.", "Can cause gout (painful swollen joints) or kidney stones."]),
+  P("ca", "Calcium", "bone", ["calcium", "serumcalcium", "totalcalcium"],
+    "A mineral for bones, muscles, nerves and the heart.",
+    ["Low vitamin D, low albumin, kidney or parathyroid conditions.", "Muscle cramps, tingling, and weak bones over time."],
+    ["Too many calcium or vitamin D supplements, parathyroid conditions, or dehydration.", "Thirst, constipation, tiredness; long term it can cause kidney stones."]),
+  P("phos", "Phosphorus", "bone", ["phosphorus", "phosphate", "inorganicphosphorus"],
+    "A mineral that works with calcium for bones and energy.",
+    ["Low vitamin D, poor nutrition, or some medicines.", "Weakness and bone pain when very low."],
+    ["Kidney conditions or low parathyroid hormone.", "Read with calcium and kidney tests."]),
+  P("na", "Sodium", "kidney", ["sodium", "na"],
+    "A salt that controls the body's water balance and nerve signals.",
+    ["Drinking a lot of water, some blood pressure medicines (diuretics), vomiting or diarrhoea.", "Headache, nausea, confusion when very low."],
+    ["Dehydration or too little water intake.", "Thirst and dry mouth; drink water and see your doctor if it persists."]),
+  P("k", "Potassium", "kidney", ["potassium", "k"],
+    "A mineral that keeps the heart and muscles working.",
+    ["Vomiting, diarrhoea, or some blood pressure medicines.", "Weakness, cramps or irregular heartbeat."],
+    ["Kidney conditions, some medicines, or a haemolysed sample.", "Very high levels affect the heart rhythm and need prompt review."]),
+  P("cl", "Chloride", "kidney", ["chloride", "cl"],
+    "A salt that works with sodium to balance body fluids.",
+    ["Vomiting or some medicines.", "Read with sodium."],
+    ["Dehydration or kidney conditions.", "Read with sodium."]),
+
+  // ---- Thyroid ----
+  P("tsh", "TSH", "thyroid", ["tsh", "thyroidstimulating"],
+    "The brain's signal to the thyroid gland; the main thyroid screening test.",
+    ["Overactive thyroid or too high a thyroid medicine dose.", "Weight loss, fast heartbeat, anxiety, heat intolerance, poor sleep."],
+    ["Underactive thyroid (hypothyroidism) or too low a thyroid medicine dose.", "Tiredness, weight gain, feeling cold, dry skin, constipation, low mood."]),
+  P("t3", "T3", "thyroid", ["t3", "triiodothyronine", "totalt3", "t3total", "ft3", "freet3"],
+    "An active thyroid hormone.",
+    ["Underactive thyroid or long illness.", "Tiredness and feeling cold."],
+    ["Overactive thyroid.", "Fast heartbeat, weight loss, anxiety."]),
+  P("t4", "T4", "thyroid", ["t4", "thyroxine", "totalt4", "t4total", "ft4", "freet4"],
+    "The main hormone made by the thyroid gland.",
+    ["Underactive thyroid.", "Tiredness, weight gain, feeling cold."],
+    ["Overactive thyroid or too much thyroid medicine.", "Fast heartbeat, weight loss, anxiety."]),
+
+  // ---- Vitamins and iron ----
+  P("vitd", "Vitamin D (25-OH)", "bone", ["vitamind", "25oh", "25hydroxy", "hydroxyvitamind", "cholecalciferol"],
+    "Helps absorb calcium for strong bones and supports immunity and muscles.",
+    ["Little sun exposure, darker skin, indoor life, or low dietary intake.", "Bone and muscle aches, tiredness, weak bones over time."],
+    ["Too many vitamin D supplements.", "Can raise calcium; stop extra supplements until your doctor advises."]),
+  P("b12", "Vitamin B12", "nerves", ["vitaminb12", "b12", "cobalamin", "cyanocobalamin"],
+    "Needed for nerves, brain and making red blood cells.",
+    ["Vegetarian diet, long-term antacid or metformin use, or poor absorption.", "Tiredness, tingling or numbness, memory problems, anaemia."],
+    ["Recent supplements or injections, or liver conditions.", "Usually not harmful; your doctor may check why if not on supplements."]),
+  P("folate", "Folate", "blood", ["folate", "folicacid"],
+    "A B-vitamin needed to make red blood cells and DNA.",
+    ["Low intake of leafy greens, alcohol, pregnancy, or some medicines.", "Tiredness and anaemia with large red cells."],
+    undefined),
+  P("iron", "Serum iron", "blood", ["serumiron", "iron"],
+    "The iron circulating in the blood.",
+    ["Low iron intake, blood loss (including heavy periods), or poor absorption.", "Tiredness, weakness, hair fall, brittle nails, anaemia."],
+    ["Iron supplements, repeated transfusions, or iron overload conditions.", "Your doctor may check ferritin and transferrin saturation."]),
+  P("ferritin", "Ferritin", "blood", ["ferritin"],
+    "The body's stored iron.",
+    ["Iron deficiency (the earliest sign), often from low intake or blood loss.", "Tiredness, hair fall and low stamina even before anaemia shows."],
+    ["Inflammation, infection, liver conditions, or iron overload.", "Read with CRP and iron tests."]),
+  P("tibc", "TIBC", "blood", ["tibc", "totalironbinding"],
+    "How much iron the blood can carry.",
+    ["Inflammation, liver conditions, or iron overload.", "Read with iron and ferritin."],
+    ["Iron deficiency.", "Read with iron and ferritin."]),
+  P("tsat", "Transferrin saturation", "blood", ["transferrinsaturation", "tsat", "ironsaturation"],
+    "The share of iron carriers that are loaded with iron.",
+    ["Iron deficiency.", "Read with ferritin."],
+    ["Iron overload.", "Your doctor may check further."]),
+
+  // ---- Urine (common) ----
+  P("upro", "Urine protein", "kidney", ["urineprotein", "albuminurine", "proteinurine", "microalbumin"],
+    "Protein leaking into the urine.",
+    undefined,
+    ["Fever, hard exercise, dehydration, infection, diabetes or kidney conditions.", "Persistent protein in urine needs a kidney check."]),
+  P("usugar", "Urine sugar", "sugar", ["urinesugar", "urineglucose", "glucoseurine"],
+    "Sugar spilling into the urine.",
+    undefined,
+    ["High blood sugar (diabetes) or, rarely, kidney causes.", "Your doctor will check blood sugar and HbA1c."]),
+  P("upus", "Pus cells (urine)", "kidney", ["puscells", "pus", "wbcurine", "leukocytesurine"],
+    "White cells in the urine.",
+    undefined,
+    ["Urinary tract infection or inflammation.", "Burning, frequent urination or lower belly pain; may need a urine culture."])
+];
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const SORTED = PARAMS.flatMap(p => p.aliases.map(a => ({ a: norm(a), p }))).sort((x, y) => y.a.length - x.a.length);
+
+/** Best-matching note for a parameter name ("DLC-Neutrophils", "ABS-Neutrophils", "Haemoglobin (Hb)"). */
+export function paramInfo(name: string): ParamInfo | null {
+  const n = norm(name.replace(/\([^)]*\)/g, " ")) || norm(name);
+  const full = norm(name);
+  const tokens = new Set(name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  // Longest alias first, so "vldlcholesterol" wins over "ldlcholesterol". Short codes (Hb, T3, K) must be a whole word.
+  for (const { a, p } of SORTED) {
+    if (a.length <= 3) { if (tokens.has(a)) return p; continue; }
+    if (n.includes(a) || full.includes(a)) return p;
+  }
+  return null;
+}
+
+const TESTS: Array<{ match: string[] } & TestInfo> = [
+  { match: ["cbc", "completebloodcount", "haemogram", "hemogram", "bloodcount"], system: "blood", about: "Checks red cells, white cells and platelets. It helps find anaemia, infection and other blood conditions." },
+  { match: ["lipid"], system: "heart", about: "Measures fats in the blood (cholesterol and triglycerides) to judge heart and blood vessel risk." },
+  { match: ["lft", "liverfunction", "liver"], system: "liver", about: "Checks how well the liver is working: its enzymes, proteins and bilirubin." },
+  { match: ["kft", "rft", "kidneyfunction", "renalfunction", "kidney", "renal"], system: "kidney", about: "Checks how well the kidneys filter waste and balance salts and water." },
+  { match: ["thyroid", "tft", "t3t4tsh"], system: "thyroid", about: "Checks the thyroid gland, which controls energy, weight, temperature and mood." },
+  { match: ["hba1c", "glycated"], system: "sugar", about: "Shows average blood sugar over the last 2–3 months; used to screen and track diabetes." },
+  { match: ["glucose", "sugar", "fbs", "ppbs", "rbs"], system: "sugar", about: "Measures blood sugar to screen for and track diabetes." },
+  { match: ["vitamind", "25oh", "hydroxy"], system: "bone", about: "Checks vitamin D, which keeps bones, muscles and immunity healthy." },
+  { match: ["b12", "vitaminb"], system: "nerves", about: "Checks vitamin B12, needed for nerves, energy and making red blood cells." },
+  { match: ["iron", "ferritin", "tibc"], system: "blood", about: "Checks the body's iron and iron stores, which are needed to make haemoglobin." },
+  { match: ["esr", "sedimentation"], system: "immunity", about: "A general marker of inflammation in the body." },
+  { match: ["crp"], system: "immunity", about: "Measures a protein that rises with inflammation or infection." },
+  { match: ["electrolyte"], system: "kidney", about: "Checks sodium, potassium and chloride, which balance body fluids and keep nerves and muscles working." },
+  { match: ["calcium"], system: "bone", about: "Checks calcium, needed for bones, muscles, nerves and the heart." },
+  { match: ["uricacid"], system: "kidney", about: "Checks uric acid, which can cause gout and kidney stones when high." },
+  { match: ["urine", "routineurine", "rme", "cue"], system: "kidney", about: "Looks at the urine for infection, sugar, protein and kidney problems." }
+];
+
+export function testInfo(name: string): TestInfo | null {
+  const n = norm(name);
+  return TESTS.find(t => t.match.some(m => n.includes(m))) ?? null;
+}
+
+export const SYSTEM_LABEL: Record<string, string> = {
+  blood: "Blood", immunity: "Immunity", sugar: "Blood sugar", heart: "Heart", liver: "Liver", kidney: "Kidney",
+  thyroid: "Thyroid", bone: "Bones & minerals", nerves: "Nerves & vitamins", other: "Other"
+};
+export const SYSTEM_ICON: Record<string, string> = {
+  blood: "🩸", immunity: "🛡️", sugar: "🍬", heart: "❤️", liver: "🧪", kidney: "💧", thyroid: "🦋", bone: "🦴", nerves: "🧠", other: "📋"
+};

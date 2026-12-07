@@ -16,7 +16,7 @@ export const bookingSchema = z.object({
 
   // Required by Flabs. integratorID is generated when left empty; it is echoed back in webhooks.
   integratorID: z.string().trim().min(1).max(120).optional(),
-  branchID: z.string().optional(), // ignored: the branch always comes from the chosen connection
+  branchID: z.string().trim().max(64).optional(), // another branch of the same Flabs login; checked in app.ts (branchConfig)
   first_name: z.string().trim().min(1, "First name is required.").max(80),
   contact: z.string().regex(/^\d{10}$/, "Contact must be exactly 10 digits."),
   age: z.number({ invalid_type_error: "Enter age as a number." }).min(0).max(150),
@@ -50,6 +50,8 @@ export const bookingSchema = z.object({
 
   tests: z.array(z.object({ code: z.string().min(1).max(30) })).default([]),
   packages: z.array(z.object({ code: z.string().min(1).max(30) })).default([]),
+  // Flabs' own packages, picked by their Flabs ID (the account's list, with its corporate prices).
+  flabsPackages: z.array(z.object({ id: z.string().trim().min(1).max(64), price: z.number().min(0).default(0) })).default([]),
   unmappedTests: z.array(z.object({ name: z.string().trim().min(1).max(120), cost: z.number().min(0).default(0) })).default([]),
   unmappedPackages: z.array(z.object({ name: z.string().trim().min(1).max(120), price: z.number().min(0).default(0) })).default([]),
 
@@ -61,7 +63,7 @@ export const bookingSchema = z.object({
   paymentStatus: z.enum(["Pending", "Paid", "Pay Later"]).optional(),
   paymentMode: z.enum(["Razorpay UPI", "Card", "Cash"]).optional(),
   customFields: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
-}).refine(v => v.tests.length + v.packages.length + v.unmappedTests.length + v.unmappedPackages.length > 0, {
+}).refine(v => v.tests.length + v.packages.length + v.flabsPackages.length + v.unmappedTests.length + v.unmappedPackages.length > 0, {
   message: "Choose at least one test or package."
 });
 
@@ -115,6 +117,7 @@ export function buildBookingPayload(
     }
   }
   unmappedPackages.push(...input.unmappedPackages.map(p => ({ name: p.name, price: p.price })));
+  for (const fp of input.flabsPackages) packages.push({ package: fp.id, price: fp.price });
 
   const computedTotal =
     tests.reduce((sum, t) => sum + t.cost, 0) + unmappedTests.reduce((sum, t) => sum + t.cost, 0) +
@@ -157,7 +160,11 @@ export function buildBookingPayload(
   return { payload, mappedTests, unmappedTests: unmappedTestNames, mappedPackages, unmappedPackages: unmappedPackageNames };
 }
 
+const VET_FIELDS = ["owner_name", "breed", "category"] as const;
+
 export type BookingResult = {
+  /** Veterinary fields left out because the lab refused the lead with them (see sendBooking). */
+  droppedFields: string[];
   integratorID: string;
   phase: string;
   duplicate: boolean;
@@ -175,8 +182,22 @@ export async function sendBooking(config: FlabsConfig, input: BookingInput): Pro
     store.listCatalogTests(), store.listCatalogPackages(), store.listFlabsMappings(config.id)
   ]);
   const built = buildBookingPayload(input, config, { tests, packages }, mappings);
-  const result = await createLead(config, built.payload);
+  let result;
+  let droppedFields: string[] = [];
+  try {
+    result = await createLead(config, built.payload);
+  } catch (error) {
+    // Labs that are not set up for veterinary work answer 500 "Failed to create lead" when a lead carries
+    // owner_name / breed / category. Send it once more without those, so the patient still gets booked.
+    const vet = VET_FIELDS.filter(key => built.payload[key] !== undefined);
+    if (!(error instanceof FlabsError) || error.status < 500 || !vet.length) throw error;
+    const retry = { ...built.payload };
+    for (const key of vet) delete retry[key];
+    result = await createLead(config, retry);
+    droppedFields = vet;
+  }
   return {
+    droppedFields,
     integratorID: String(built.payload.integratorID),
     phase: String(built.payload.phase),
     duplicate: result.duplicate,

@@ -205,11 +205,27 @@ export const ENDPOINTS: Endpoint[] = [
     responses: [{ status: 200, description: "Labs.", example: ok({ labs: [{ id: "lab-mwh9pxsa-4dbd5a", code: "BELIFE", name: "Belife Diagnostics", city: "Noida" }] }) }, unauthorized]
   },
   {
+    slug: "list-branches", group: "Catalog", title: "List branches", method: "GET", path: "/branches", auth: "bearer", appTypes: ["partner", "lab"],
+    summary: "Every active branch you can book into, with its address, map position and the pincodes it collects samples from. Pass pincode to get only the branches that serve it.",
+    description: [
+      "branchID is the lab id: send it as labId in POST /bookings.",
+      "serviceablePincodes are the pincodes the branch collects home samples from, sorted. Empty when the branch has not set any; such a branch takes lab visits only.",
+      "location is the branch's map position, or null until the lab sets it. Use it to find the nearest branch for a lab visit.",
+      "A lab app sees only its own branch."
+    ],
+    params: [{ name: "pincode", in: "query", type: "string", description: "Only return branches whose serviceablePincodes contain this 6-digit pincode.", example: "201301" }],
+    responses: [
+      { status: 200, description: "Branches.", example: ok({ pincode: "201301", branches: [{ branchID: "lab-mwh9pxsa-4dbd5a", code: "BELIFE", name: "Belife Diagnostics - Sector 18", city: "Noida", contact: 9876543210, address: "C-12, Sector 18, Noida", location: { lat: 28.5708, lng: 77.3261 }, serviceablePincodes: ["201301", "201303", "201304"] }] }) },
+      { status: 400, description: "pincode is not 6 digits.", example: err("invalid_pincode", "pincode must be 6 digits.") },
+      unauthorized
+    ]
+  },
+  {
     slug: "create-booking", group: "Bookings", title: "Create booking", method: "POST", path: "/bookings", auth: "bearer", appTypes: ["partner"],
     summary: "Send a booking to a lab. The lab sees it instantly in its portal or LIS.",
     description: ["Send externalId (your order number) to make retries safe: the same externalId returns the first booking with duplicate: true.", "Test codes come from GET /tests."],
     params: [
-      { name: "labId", in: "body", type: "string", required: true, description: "Lab id from GET /labs.", example: "lab-mwh9pxsa-4dbd5a" },
+      { name: "labId", in: "body", type: "string", required: true, description: "Lab id from GET /labs (the branchID from GET /branches).", example: "lab-mwh9pxsa-4dbd5a" },
       { name: "externalId", in: "body", type: "string", description: "Your own reference; makes the call idempotent.", example: "CLINIC-ORDER-1001" },
       { name: "patient.name", in: "body", type: "string", required: true, description: "Patient's full name.", example: "Ravi Kumar" },
       { name: "patient.age", in: "body", type: "integer", required: true, description: "Age in ageUnit.", example: 34 },

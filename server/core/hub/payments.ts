@@ -42,6 +42,17 @@ const webhookSecret = (provider: Provider) => {
   return connectorMode(provider) === "sandbox" ? SANDBOX_WEBHOOK_SECRET : "";
 };
 
+// Other parts of Healjour can act once a payment is confirmed (e.g. "pay first, then book" creates the Flabs booking).
+// Called after the paid status is saved, from the webhook and from a status check; listeners must be idempotent.
+type PaidListener = (p: Payment) => Promise<void>;
+const paidListeners: PaidListener[] = [];
+export function onPaymentPaid(fn: PaidListener) { paidListeners.push(fn); }
+async function notifyPaid(p: Payment) {
+  for (const fn of paidListeners) {
+    try { await fn(p); } catch (error) { console.error("[payments] paid listener failed:", error instanceof Error ? error.message : error); }
+  }
+}
+
 const addEvent = (p: Payment, type: string, detail: string) => { p.events.push({ at: new Date().toISOString(), type, detail }); p.updatedAt = new Date().toISOString(); };
 
 /** What the admin screen shows: names and phones masked, amounts in rupees. */
@@ -117,11 +128,12 @@ export async function handlePaymentWebhook(provider: Provider, rawBody: string, 
   if (!payment) return { status: 200, outcome: "unknown_payment" };   // 200 so the gateway does not retry forever
 
   const entity = event.payload?.payment?.entity ?? {};
+  let becamePaid = false;
   switch (event.event) {
     case "payment_link.paid":
     case "payment.captured":
       if (payment.status === "created" || payment.status === "failed") {
-        payment.status = "paid"; payment.paymentId = entity.id; payment.paidAt = new Date().toISOString();
+        payment.status = "paid"; payment.paymentId = entity.id; payment.paidAt = new Date().toISOString(); becamePaid = true;
         addEvent(payment, "payment.paid", `Paid ₹${(Number(entity.amount ?? payment.amount) / 100).toFixed(2)} (${entity.method ?? "online"}), payment ${entity.id}`);
       }
       break;
@@ -132,6 +144,7 @@ export async function handlePaymentWebhook(provider: Provider, rawBody: string, 
       addEvent(payment, event.event ?? "event", "Received; no change");
   }
   await store.docPut(PAYMENTS, payment);
+  if (becamePaid) await notifyPaid(payment);
   return { status: 200, outcome: "processed" };
 }
 
@@ -174,6 +187,7 @@ export async function syncPayment(id: string) {
     p.status = "paid"; p.paymentId = captured.payment_id; p.paidAt = new Date().toISOString();
     addEvent(p, "payment.paid", `Paid ₹${(captured.amount / 100).toFixed(2)} (${captured.method ?? "online"}), payment ${captured.payment_id} (confirmed with Razorpay)`);
     await store.docPut(PAYMENTS, p);
+    await notifyPaid(p);
   }
   return { ok: true, gatewayStatus: link.status ?? "unknown", payment: viewPayment(p) };
 }
@@ -254,6 +268,7 @@ export async function reconcile(provider: Provider, trigger: string): Promise<Re
   return run;
 }
 
+export const getPayment = (id: string) => getStore().docGet<Payment>(PAYMENTS, id);
 export const listPayments = async () => (await getStore().docList<Payment>(PAYMENTS)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 300).map(viewPayment);
 export const listReconRuns = async () => (await getStore().docList<ReconRun>(RECON)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
 export const PAYMENTS_COLLECTION = PAYMENTS;
