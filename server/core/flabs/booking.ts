@@ -51,7 +51,8 @@ export const bookingSchema = z.object({
   tests: z.array(z.object({ code: z.string().min(1).max(30) })).default([]),
   packages: z.array(z.object({ code: z.string().min(1).max(30) })).default([]),
   // Flabs' own packages, picked by their Flabs ID (the account's list, with its corporate prices).
-  flabsPackages: z.array(z.object({ id: z.string().trim().min(1).max(64), price: z.number().min(0).default(0) })).default([]),
+  // name: sent by name instead if Flabs refuses the ID (a branch package that is "not of the main lab").
+  flabsPackages: z.array(z.object({ id: z.string().trim().min(1).max(64), price: z.number().min(0).default(0), name: z.string().trim().max(120).optional() })).default([]),
   unmappedTests: z.array(z.object({ name: z.string().trim().min(1).max(120), cost: z.number().min(0).default(0) })).default([]),
   unmappedPackages: z.array(z.object({ name: z.string().trim().min(1).max(120), price: z.number().min(0).default(0) })).default([]),
 
@@ -165,6 +166,8 @@ const VET_FIELDS = ["owner_name", "breed", "category"] as const;
 export type BookingResult = {
   /** Veterinary fields left out because the lab refused the lead with them (see sendBooking). */
   droppedFields: string[];
+  /** Branch packages Flabs refused by ID ("not of the main lab"), sent by name instead (see sendBooking). */
+  packagesByName: string[];
   integratorID: string;
   phase: string;
   duplicate: boolean;
@@ -182,22 +185,47 @@ export async function sendBooking(config: FlabsConfig, input: BookingInput): Pro
     store.listCatalogTests(), store.listCatalogPackages(), store.listFlabsMappings(config.id)
   ]);
   const built = buildBookingPayload(input, config, { tests, packages }, mappings);
+  let payload: CreateLeadPayload = { ...built.payload };
   let result;
-  let droppedFields: string[] = [];
-  try {
-    result = await createLead(config, built.payload);
-  } catch (error) {
-    // Labs that are not set up for veterinary work answer 500 "Failed to create lead" when a lead carries
-    // owner_name / breed / category. Send it once more without those, so the patient still gets booked.
-    const vet = VET_FIELDS.filter(key => built.payload[key] !== undefined);
-    if (!(error instanceof FlabsError) || error.status < 500 || !vet.length) throw error;
-    const retry = { ...built.payload };
-    for (const key of vet) delete retry[key];
-    result = await createLead(config, retry);
-    droppedFields = vet;
+  const droppedFields: string[] = [];
+  const packagesByName: string[] = [];
+  // Up to two known Flabs refusals are worked around, each at most once, so the patient still gets booked.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      result = await createLead(config, payload);
+      break;
+    } catch (error) {
+      if (!(error instanceof FlabsError) || attempt >= 2) throw error;
+      // 1) A sub-branch lists its own packages, but Flabs only accepts packages of the login's main lab:
+      //    400 "package(s) <ids> do not belong to the main lab". Send those packages by name instead.
+      const foreign = error.status === 400 && /do not belong to the main lab/i.test(error.message)
+        ? (error.message.match(/[a-f0-9]{24}/gi) ?? []).map(id => id.toLowerCase()) : [];
+      const list = (payload.packages ?? []) as Array<{ package: string; price: number }>;
+      const moving = list.filter(p => foreign.includes(String(p.package).toLowerCase()));
+      if (moving.length && !packagesByName.length) {
+        const byName = moving.map(p => {
+          const fp = input.flabsPackages.find(x => x.id.toLowerCase() === String(p.package).toLowerCase());
+          return { name: fp?.name || `Flabs package ${p.package}`, price: p.price };
+        });
+        payload = { ...payload, packages: list.filter(p => !moving.includes(p)), unmappedPackages: [...((payload.unmappedPackages ?? []) as unknown[]), ...byName] };
+        packagesByName.push(...byName.map(p => p.name));
+        continue;
+      }
+      // 2) Labs that are not set up for veterinary work answer 500 "Failed to create lead" when a lead carries
+      //    owner_name / breed / category. Send it once more without those.
+      const vet = VET_FIELDS.filter(key => payload[key] !== undefined);
+      if (error.status >= 500 && vet.length && !droppedFields.length) {
+        payload = { ...payload };
+        for (const key of vet) delete payload[key];
+        droppedFields.push(...vet);
+        continue;
+      }
+      throw error;
+    }
   }
   return {
     droppedFields,
+    packagesByName,
     integratorID: String(built.payload.integratorID),
     phase: String(built.payload.phase),
     duplicate: result.duplicate,

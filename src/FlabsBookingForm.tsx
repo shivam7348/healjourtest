@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, MapPin, Pencil, Phone, Plus, Send, X } from "lucide-react";
 import DateTimeField from "./DateTimeField";
 import { MapEditor, type FlabsCatalog, type MapItem } from "./PreBookingForm";
@@ -71,12 +71,16 @@ export default function FlabsBookingForm() {
   const [toastOpen, setToastOpen] = useState(false);
   // Flabs corporates of the chosen account, for the "Corporate" party (sent as corporateUser).
   const [corp, setCorp] = useState<{ corporates: FlabsCorporate[]; mappings: CorporateMapping[]; error?: string } | null>(null);
+  // Each branch has its own corporates: an answer for a branch (or account) no longer chosen is ignored.
+  const corpFor = useRef("");
   const loadCorporates = async (id: string) => {
+    const key = `${id}|${branchId}`;
+    corpFor.current = key;
     try {
       const d = await fetchCorporates(id, branchId || undefined);
-      setCorp({ corporates: d.corporates, mappings: d.mappings, error: d.error });
+      if (corpFor.current === key) setCorp({ corporates: d.corporates, mappings: d.mappings, error: d.error });
     } catch (e) {
-      setCorp({ corporates: [], mappings: [], error: e instanceof Error ? e.message : "Could not load corporates." });
+      if (corpFor.current === key) setCorp({ corporates: [], mappings: [], error: e instanceof Error ? e.message : "Could not load corporates." });
     }
   };
   useEffect(() => {
@@ -102,7 +106,7 @@ export default function FlabsBookingForm() {
         { healjourName: newCorp.healjourName.trim(), healjourCode: newCorp.healjourCode.trim() || undefined, flabsId: newCorp.flabsId }
       ];
       const res = await fetch(`/api/flabs/connections/${connectionId}/corporate-mappings`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings })
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings, ...(branchId ? { branchID: branchId } : {}) })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the corporate.");
@@ -139,7 +143,8 @@ export default function FlabsBookingForm() {
 
   const referrals = useFlabsReferrals(connectionId, branchId || undefined);
   // Healjour doctor / hospital clients of this account (name → Flabs ID), shown next to the Flabs names.
-  const [refSaved, setRefSaved] = useState<{ doctors: Array<{ name: string; flabsId: string }>; hospitals: Array<{ name: string; flabsId: string }> }>({ doctors: [], hospitals: [] });
+  type SavedRef = { name: string; flabsId: string; branchId?: string };
+  const [refSavedAll, setRefSaved] = useState<{ doctors: SavedRef[]; hospitals: SavedRef[] }>({ doctors: [], hospitals: [] });
   const [refNote, setRefNote] = useState("");
   const loadRefSaved = async (id: string) => {
     const res = await fetch(`/api/flabs/connections/${encodeURIComponent(id)}/prebooking-settings`);
@@ -151,7 +156,7 @@ export default function FlabsBookingForm() {
     setRefNote("");
     const rows = [...refSaved[kind].map(r => ({ name: r.name, flabsId: r.flabsId })), { name: item.name, flabsId: item.id }];
     const res = await fetch(`/api/flabs/connections/${encodeURIComponent(connectionId)}/referral-mappings/${kind}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows })
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows, ...(branchId ? { branchID: branchId } : {}) })
     });
     const d = await res.json();
     if (!res.ok || d.ok === false) { setRefNote(d.error || "Could not save."); return; }
@@ -175,6 +180,10 @@ export default function FlabsBookingForm() {
   // All branches of the login (kept while the branch changes, so the dropdown does not flicker).
   const [branchList, setBranchList] = useState<FlabsBranch[]>([]);
   const [accountBranchId, setAccountBranchId] = useState("");
+  // Only the saved doctors/hospitals of the chosen branch (rows without a branch belong to the account's own branch).
+  const thisBranch = branchId || accountBranchId;
+  const ofBranch = (r: SavedRef) => (r.branchId || accountBranchId) === thisBranch;
+  const refSaved = { doctors: refSavedAll.doctors.filter(ofBranch), hospitals: refSavedAll.hospitals.filter(ofBranch) };
   useEffect(() => { setBranchList([]); setAccountBranchId(""); }, [connectionId]);
   useEffect(() => {
     if (branchInfo?.ok && branchInfo.branches.length) setBranchList(branchInfo.branches);
@@ -251,7 +260,10 @@ export default function FlabsBookingForm() {
         ...(f.corporateUser && connection?.party?.field !== "corporateUser" ? { corporateUser: f.corporateUser } : {}),
         tests: testCodes.map(code => ({ code })),
         packages: packageCodes.map(code => ({ code })),
-        flabsPackages: flabsPackageIds.map(id => ({ id, price: options?.flabsPackages?.find(p => p.id === id)?.price ?? 0 })),
+        flabsPackages: flabsPackageIds.map(id => {
+          const p = options?.flabsPackages?.find(x => x.id === id);
+          return { id, price: p?.price ?? 0, ...(p?.name ? { name: p.name.slice(0, 120) } : {}) };
+        }),
         unmappedTests: unmappedTests.filter(r => r.name).map(r => ({ name: r.name, cost: Number(r.amount) || 0 })),
         unmappedPackages: unmappedPackages.filter(r => r.name).map(r => ({ name: r.name, price: Number(r.amount) || 0 })),
         discountAmount: Number(f.discountAmount) || 0,
@@ -322,7 +334,8 @@ export default function FlabsBookingForm() {
     !connectionId && "Flabs account",
     ...fields.filter(fc => fc.visible && fc.required && emptyField(fc)).map(fc => (fc.key === "contact" ? "Mobile number (10 digits)" : fc.label)),
     /T$/.test(f.scheduledAt) && "Booking time",
-    (testCodes.length + packageCodes.length + unmappedTests.length + unmappedPackages.length) === 0 && "At least one test or package"
+    (testCodes.length + packageCodes.length + flabsPackageIds.length +
+      unmappedTests.filter(r => r.name).length + unmappedPackages.filter(r => r.name).length) === 0 && "At least one test or package"
   ].filter(Boolean) as string[];
   const [showMissing, setShowMissing] = useState(false);
   const [warnToast, setWarnToast] = useState(false);

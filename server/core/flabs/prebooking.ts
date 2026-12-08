@@ -43,7 +43,9 @@ export type PreBookingInput = z.infer<typeof preBookingSchema>;
 // Pre-booking setup per Flabs account: the values Flabs gave this lab, entered once and picked from lists afterwards.
 const referralSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(120),
-  flabsId: z.string().trim().min(1, "Flabs ID is required.").max(64)
+  flabsId: z.string().trim().min(1, "Flabs ID is required.").max(64),
+  // The branch (of the account's Flabs login) this doctor/hospital belongs to; empty = the account's own branch.
+  branchId: z.string().trim().max(64).optional()
 });
 const valueList = z.array(z.string().trim().min(1).max(80)).max(50)
   .transform(list => [...new Set(list)]);

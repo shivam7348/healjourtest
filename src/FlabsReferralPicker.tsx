@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 
 export type ReferralItem = { id: string; name: string };
@@ -12,18 +12,22 @@ export type FlabsReferrals = {
 export function useFlabsReferrals(connectionId: string, branchId?: string) {
   const [data, setData] = useState<FlabsReferrals | null>(null);
   const [loading, setLoading] = useState(false);
+  // Each branch has its own doctors and hospitals: an answer for a branch no longer chosen is ignored.
+  const current = useRef("");
   const load = async (fresh = false) => {
     if (!connectionId) return;
+    const key = `${connectionId}|${branchId ?? ""}`;
+    current.current = key;
     setLoading(true);
     try {
       const res = await fetch(`/api/flabs/connections/${encodeURIComponent(connectionId)}/referrals?${new URLSearchParams({ ...(fresh ? { fresh: "1" } : {}), ...(branchId ? { branchID: branchId } : {}) })}`);
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not load doctors and hospitals.");
-      setData(d);
+      if (current.current === key) setData(d);
     } catch (e) {
       const error = e instanceof Error ? e.message : "Could not load doctors and hospitals.";
-      setData({ doctors: [], hospitals: [], doctorsError: error, hospitalsError: error });
-    } finally { setLoading(false); }
+      if (current.current === key) setData({ doctors: [], hospitals: [], doctorsError: error, hospitalsError: error });
+    } finally { if (current.current === key) setLoading(false); }
   };
   useEffect(() => { setData(null); void load(); }, [connectionId, branchId]);
   return { data, loading, reload: () => load(true) };

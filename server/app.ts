@@ -896,7 +896,11 @@ app.get("/api/flabs/connections/:id/tests", async (req, res) => {
 });
 
 // ---------- Flabs corporates: list and map Healjour corporate clients to Flabs corporates ----------
-type CorporateMapping = { id: string; connectionId: string; healjourName: string; healjourCode?: string; flabsId: string; flabsName: string; updatedAt: string };
+type CorporateMapping = { id: string; connectionId: string; branchId?: string; healjourName: string; healjourCode?: string; flabsId: string; flabsName: string; updatedAt: string };
+/** Each branch of a Flabs login has its own corporates, doctors and hospitals. Rows saved before branches existed belong to the account's own branch. */
+const rowBranch = (row: { branchId?: string }, account: FlabsCfg) => row.branchId || account.branchId || "";
+const onBranch = <T extends { branchId?: string }>(rows: T[], account: FlabsCfg, branchId: string | undefined) =>
+  rows.filter(r => rowBranch(r, account) === (branchId || account.branchId || ""));
 const CORP_MAPS = "flabsCorporateMappings";
 const corpSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
@@ -905,7 +909,8 @@ app.get("/api/flabs/connections/:id/corporates", async (req, res) => {
   if (!base) return res.status(404).json({ error: "Connection not found." });
   const { config, error: branchError } = await branchConfig(req, base);
   if (branchError) return res.status(400).json({ error: branchError });
-  const mappings = (await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id })).sort((a, b) => a.healjourName.localeCompare(b.healjourName));
+  const mappings = onBranch(await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id }), base, config.branchId)
+    .sort((a, b) => a.healjourName.localeCompare(b.healjourName));
   if (!config.branchId) return res.json({ branchId: null, corporates: [], mappings, error: "This account has no branch set, so Flabs corporates cannot be listed." });
   try {
     const corporates = (await listCorporates(config, config.branchId)).sort((a, b) => a.name.localeCompare(b.name));
@@ -916,8 +921,13 @@ app.get("/api/flabs/connections/:id/corporates", async (req, res) => {
 });
 
 app.put("/api/flabs/connections/:id/corporate-mappings", async (req, res) => {
-  const config = getFlabsConfig(req.params.id);
-  if (!config) return res.status(404).json({ error: "Connection not found." });
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ error: "Connection not found." });
+  // ?branchID= / body.branchID: save the mappings of that branch; other branches' mappings are kept.
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ error: branchError });
+  const branchId = config.branchId || "";
+  const isOwnBranch = branchId === (base.branchId || "");
   const parsed = z.object({
     mappings: z.array(z.object({
       healjourName: z.string().trim().min(2).max(120),
@@ -937,18 +947,19 @@ app.put("/api/flabs/connections/:id/corporate-mappings", async (req, res) => {
   const unknown = flabsNames.size ? parsed.data.mappings.filter(m => !flabsNames.has(m.flabsId)) : [];
   if (unknown.length) return res.status(400).json({ error: `Not an active Flabs corporate in this branch: ${unknown.map(u => u.flabsId).join(", ")}.` });
   const now = new Date().toISOString();
-  await getStore().docDeleteWhere(CORP_MAPS, { connectionId: config.id });
+  for (const old of onBranch(await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id }), base, branchId)) await getStore().docDelete(CORP_MAPS, old.id);
   const saved: CorporateMapping[] = [];
   for (const m of parsed.data.mappings) {
     const doc: CorporateMapping = {
-      id: `${config.id}:${corpSlug(m.healjourCode || m.healjourName)}`, connectionId: config.id,
+      id: `${config.id}:${isOwnBranch ? "" : `${branchId}:`}${corpSlug(m.healjourCode || m.healjourName)}`, connectionId: config.id,
+      ...(branchId ? { branchId } : {}),
       healjourName: m.healjourName, ...(m.healjourCode ? { healjourCode: m.healjourCode } : {}),
       flabsId: m.flabsId, flabsName: flabsNames.get(m.flabsId) ?? m.flabsName ?? "", updatedAt: now
     };
     await getStore().docPut(CORP_MAPS, doc);
     saved.push(doc);
   }
-  await logIntegration({ type: "sync", status: "info", account: config.label, title: "Corporate mapping saved", message: `${saved.length} Healjour corporate(s) mapped to Flabs corporates.` });
+  await logIntegration({ type: "sync", status: "info", account: config.label, title: "Corporate mapping saved", message: `${saved.length} Healjour corporate(s) mapped to Flabs corporates${isOwnBranch ? "" : ` on branch ${branchId}`}.` });
   res.json({ ok: true, mappings: saved });
 });
 
@@ -1015,12 +1026,12 @@ async function bookingTarget(data: BookingInput, branchRaw: string | undefined):
   if (branchError) return { status: 400, error: branchError };
   // A corporate is accepted when it is an active Flabs corporate of this branch, or mapped for this account.
   if (data.corporateUser && config.party?.field !== "corporateUser") {
-    const mapped = (await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id })).some(m => m.flabsId === data.corporateUser);
+    const mapped = onBranch(await getStore().docList<CorporateMapping>(CORP_MAPS, { connectionId: config.id }), account, config.branchId).some(m => m.flabsId === data.corporateUser);
     let inFlabs = false;
     if (!mapped && config.branchId) {
       try { inFlabs = (await listCorporates(config, config.branchId)).some(c => c.id === data.corporateUser); } catch { /* fall back to the mapping */ }
     }
-    if (!mapped && !inFlabs) return { status: 400, error: "This corporate is not an active Flabs corporate of this account's branch." };
+    if (!mapped && !inFlabs) return { status: 400, error: "This corporate is not an active Flabs corporate of the chosen branch. Each branch has its own corporates: pick it again after changing the branch." };
   }
   return { config };
 }
@@ -1053,7 +1064,8 @@ async function performBooking(config: FlabsCfg, data: BookingInput, creator: Act
         `Unmapped tests (sent by name): ${result.unmappedTests.join(", ") || "none"}`,
         `Mapped packages: ${result.mappedPackages.join(", ") || "none"}`,
         `Unmapped packages (sent by name): ${result.unmappedPackages.join(", ") || "none"}`,
-        ...(result.droppedFields.length ? [`Left out (this lab refused them): ${result.droppedFields.join(", ")}`] : [])
+        ...(result.droppedFields.length ? [`Left out (this lab refused them): ${result.droppedFields.join(", ")}`] : []),
+        ...(result.packagesByName.length ? [`Sent by name (Flabs said not of the main lab): ${result.packagesByName.join(", ")}`] : [])
       ]
     });
     await recordAudit({
@@ -1076,6 +1088,7 @@ async function performBooking(config: FlabsCfg, data: BookingInput, creator: Act
       message: (result.duplicate
         ? "This patient is already in Flabs today (409). No duplicate was created."
         : `${result.phase === "booking" ? "Booking" : "Lead"} created in Flabs.`) +
+        (result.packagesByName.length ? ` Flabs accepts only the main lab's packages by ID, so ${result.packagesByName.join(", ")} went by name with its price; the lab links it in Flabs.` : "") +
         (result.droppedFields.length ? ` The veterinary fields (${result.droppedFields.join(", ")}) were left out because this lab does not accept them.` : "") +
         (prebookingNote ? ` ${prebookingNote}` : "")
     } };
@@ -1299,8 +1312,12 @@ const referralMappingSchema = z.object({
   rows: z.array(z.object({ name: z.string().trim().min(1, "Name is required.").max(120), flabsId: z.string().trim().min(1).max(64) })).max(2000)
 });
 app.put("/api/flabs/connections/:id/referral-mappings/:kind", async (req, res) => {
-  const config = getFlabsConfig(req.params.id);
-  if (!config) return res.status(404).json({ ok: false, error: "Connection not found." });
+  const base = getFlabsConfig(req.params.id);
+  if (!base) return res.status(404).json({ ok: false, error: "Connection not found." });
+  // ?branchID= / body.branchID: replaces that branch's rows only; other branches' rows are kept.
+  const { config, error: branchError } = await branchConfig(req, base);
+  if (branchError) return res.status(400).json({ ok: false, error: branchError });
+  const branchId = config.branchId || "";
   const kind = req.params.kind;
   if (kind !== "doctors" && kind !== "hospitals") return res.status(404).json({ ok: false, error: "Unknown list." });
   const parsed = referralMappingSchema.safeParse(req.body);
@@ -1316,9 +1333,10 @@ app.put("/api/flabs/connections/:id/referral-mappings/:kind", async (req, res) =
   const seen = new Set<string>();
   const rows = parsed.data.rows
     .filter(r => !seen.has(r.flabsId) && seen.add(r.flabsId))
-    .map(r => ({ id: `ref-${createHash("sha1").update(r.flabsId).digest("hex").slice(0, 10)}`, name: r.name, flabsId: r.flabsId }));
+    .map(r => ({ id: `ref-${createHash("sha1").update(`${branchId}|${r.flabsId}`).digest("hex").slice(0, 10)}`, name: r.name, flabsId: r.flabsId, ...(branchId ? { branchId } : {}) }));
   const current = (await getStore().getPrebookingSettings(config.id)) ?? emptyPrebookingSettings(config.id);
-  const settings = { ...current, [kind]: rows, updatedAt: new Date().toISOString() };
+  const others = (current[kind] as Array<{ branchId?: string }>).filter(r => rowBranch(r, base) !== (branchId || base.branchId || ""));
+  const settings = { ...current, [kind]: [...others, ...rows], updatedAt: new Date().toISOString() };
   await getStore().savePrebookingSettings(settings);
   await logIntegration({
     type: "account", status: "info", account: config.label, title: kind === "doctors" ? "Doctor mapping saved" : "Hospital mapping saved",
